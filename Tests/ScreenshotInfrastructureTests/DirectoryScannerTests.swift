@@ -5,11 +5,11 @@ import ScreenshotCore
 import ScreenshotInfrastructure
 import Testing
 
-func withFixtureFolder(_ body: (URL) throws -> Void) throws {
+func withFixtureFolder<T>(_ body: (URL) throws -> T) throws -> T {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
   defer { try? FileManager.default.removeItem(at: folder) }
-  try body(folder)
+  return try body(folder)
 }
 
 /// Generate tiny synthetic images; no personal screenshot or external binary is needed.

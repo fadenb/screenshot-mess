@@ -12,6 +12,7 @@ public struct RenamePlan: Encodable, Sendable {
   public let timeZone: String
   public let proposals: [RenameProposal]
   public let skipped: [SkippedFile]
+  public let warnings: [SkippedFile]
 }
 
 public enum PlanningError: Error {
@@ -22,7 +23,7 @@ public enum PlanningError: Error {
 
 public enum RenamePlanner {
   public static func plan(
-    _ inventory: FolderInventory, titles: [String: String] = [:]
+    _ inventory: FolderInventory, titles: [String: String] = [:], warnings: [SkippedFile] = []
   ) throws -> RenamePlan {
     guard let timeZone = TimeZone(identifier: inventory.timeZone) else {
       throw PlanningError.invalidTimeZone(inventory.timeZone)
@@ -58,6 +59,6 @@ public enum RenamePlanner {
     }
     return RenamePlan(
       directory: inventory.directory, timeZone: inventory.timeZone, proposals: proposals,
-      skipped: inventory.skipped)
+      skipped: inventory.skipped, warnings: warnings)
   }
 }

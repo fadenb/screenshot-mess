@@ -1,7 +1,7 @@
 # Architecture
 
-The first release will work with Apple OCR alone. Model inference is optional
-and comes after safe image handling, metadata, and Finder search.
+Apple OCR and timestamp planning work without a model. Optional local inference
+now supplies descriptive filename proposals; mutation support remains separate.
 
 ## Targets
 
@@ -15,7 +15,7 @@ and comes after safe image handling, metadata, and Finder search.
 `RecognizedText` stores the original OCR output. `Enrichment` represents optional
 generated interpretation separately. `ScreenshotEnricher` receives values and
 image bytes, not writable file handles. `NoEnrichment` is the initial default.
-Future model output must go through deterministic filename validation; it never
+Model output goes through deterministic filename validation; it never
 chooses paths or performs filesystem operations.
 
 `AppleOCR` uses Vision's accurate text recognition on bounded PNG/JPEG snapshots.
@@ -31,10 +31,10 @@ prints text or JSON and never modifies its input. See
 1. Nix/Swift scaffold, diagnostics, and automated checks.
 2. Read-only discovery and deterministic timestamp-based rename planning.
 3. Verified original-byte preservation and standalone read-only Apple Vision OCR.
-4. OCR-based naming, safe apply/undo with operation journaling, and OCR caching.
-5. Image metadata and verified Finder search.
-6. A packaged OCR-only batch release.
-7. Optional oMLX enrichment using the existing localhost service.
+4. Optional oMLX image + OCR filename proposals (moved forward by user request).
+5. Safe apply/undo with operation journaling, and OCR caching.
+6. Image metadata and verified Finder search.
+7. A packaged batch release.
 8. Folder watching with reconciliation and a later SwiftUI interface.
 
 The current scanner reads top-level PNG/JPEG files through no-follow file
@@ -47,8 +47,7 @@ compares names conservatively across case and Unicode normalization. The planner
 never assumes another planned rename has freed its source name. Duplicate image
 content remains represented by separate records.
 
-GRDB and metadata adapters will be introduced when used. No database, inference
-client, image mutation, folder watcher, or hidden background process exists yet.
+GRDB and metadata adapters will be introduced when used. No database, image mutation, folder watcher, or hidden background process exists yet.
 
 ## Original-byte archives
 
@@ -98,3 +97,26 @@ Apply/undo, durable operation journals, and crash reconciliation remain pending.
 Fault-injection tests for full disks, permissions, concurrent destinations, and
 interruption at each operation boundary are required before mutation commands
 ship. A same-disk archive is not a substitute for an independent backup.
+
+## Optional oMLX naming
+
+`OMLXEnricher` implements `ScreenshotEnricher` through oMLX's local
+[`/v1/chat/completions` API](https://github.com/jundot/omlx/blob/main/omlx/api/openai_models.py).
+It uses Foundation URLSession, without a new SDK or inference runtime dependency.
+Only numeric loopback HTTP endpoints are accepted, with no redirects, proxies,
+cookies, or persistent client cache. Requests have a configurable resource timeout
+and responses are limited to 64 KiB. API keys are supplied explicitly from a file
+or environment variable; the client never modifies the server configuration.
+
+`EnrichedPlanner` revalidates scanned identity and SHA-256 using bounded no-follow
+reads. Apple OCR and the model preview use the same bytes. The oriented JPEG
+preview is re-encoded without copying source metadata. Inference is sequential,
+with thinking disabled in the request and a 128-token output budget. A complete
+JSON title is required; truncated, malformed, multiline, or path-like output is
+rejected. All accepted titles still pass through `NamingPolicy`.
+
+Failures are recorded as per-image `warnings` alongside timestamp fallback
+proposals. Errors do not echo response bodies, OCR content, or keys. A failed
+Apple OCR request can still produce a title from image evidence. Plans remain
+snapshots: future application must revalidate sources again. Model output quality
+is not guaranteed and no screenshot mutation is implemented.

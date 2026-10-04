@@ -1,0 +1,106 @@
+import Foundation
+import ImageIO
+import ScreenshotCore
+import Testing
+
+@testable import ScreenshotInfrastructure
+
+private func completion(_ content: String, finish: String = "stop") throws -> Data {
+  try JSONSerialization.data(withJSONObject: [
+    "choices": [["message": ["content": content], "finish_reason": finish]]
+  ])
+}
+
+@Test func modelTitlesRejectMalformedAndTruncatedOutput() throws {
+  #expect(
+    try OMLXEnricher.title(from: completion(#"{"title":"Nix development tools"}"#))
+      == "Nix development tools")
+  #expect(try OMLXEnricher.title(from: completion(#"{"title":null}"#)) == nil)
+  for content in [
+    "not JSON", #"{"title":"../../secret"}"#, #"{"title":""}"#,
+    #"{"title":"123"}"#, #"{"title":"line\nbreak"}"#,
+    "<think>reasoning</think>{\"title\":\"Title\"}",
+  ] {
+    #expect(throws: InferenceError.self) { try OMLXEnricher.title(from: completion(content)) }
+  }
+  #expect(throws: InferenceError.self) {
+    try OMLXEnricher.title(from: completion(#"{"title":"Valid title"}"#, finish: "length"))
+  }
+}
+
+@Test func inferenceConfigurationStaysLocal() throws {
+  for url in [
+    "https://example.com/v1", "http://127.0.0.1.example.com/v1", "http://localhost/v1",
+    "http://user:password@127.0.0.1/v1", "http://127.0.0.1/v1?remote=true",
+  ] {
+    #expect(throws: InferenceError.self) { try OMLXEnricher(baseURL: url, model: "local") }
+  }
+  #expect(throws: InferenceError.self) { try OMLXEnricher(model: "") }
+  #expect(throws: InferenceError.self) { try OMLXEnricher(model: "local", timeout: 0) }
+  #expect(throws: InferenceError.self) { try OMLXEnricher(model: "local", apiKey: "bad\nheader") }
+  _ = try OMLXEnricher(baseURL: "http://[::1]:8000/v1", model: "local")
+}
+
+@Test func inferenceSendsPreviewOCRAndAuthentication() async throws {
+  let png = try withFixtureFolder { root in
+    let file = root.appendingPathComponent("image.png")
+    try makePNG(file)
+    return try Data(contentsOf: file)
+  }
+  let client = try OMLXEnricher(model: "local-model", apiKey: "test-key") { request in
+    #expect(request.url?.absoluteString == "http://127.0.0.1:8000/v1/chat/completions")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-key")
+    let requestData = try #require(request.httpBody)
+    let body = try #require(
+      JSONSerialization.jsonObject(with: requestData) as? [String: Any])
+    #expect(body["model"] as? String == "local-model")
+    let messages = try #require(body["messages"] as? [[String: Any]])
+    let parts = try #require(messages.last?["content"] as? [[String: Any]])
+    #expect((parts.first?["text"] as? String)?.contains("Project notes") == true)
+    let image = try #require(parts.last?["image_url"] as? [String: String])
+    #expect(image["url"]?.hasPrefix("data:image/jpeg;base64,") == true)
+    return (try completion(#"{"title":"Local project notes"}"#), 200)
+  }
+  let result = try await client.enrich(
+    image: Array(png), text: RecognizedText(lines: ["Project notes"]))
+  #expect(result?.title == "Local project notes")
+  #expect(result?.provider == "omlx/local-model")
+  let failing = try OMLXEnricher(model: "local") { _ in (Data(), 401) }
+  await #expect(throws: InferenceError.self) {
+    try await failing.enrich(image: Array(png), text: RecognizedText(lines: []))
+  }
+}
+
+private struct FixtureEnricher: ScreenshotEnricher {
+  var fail = false
+  func enrich(image: [UInt8], text: RecognizedText) async throws -> Enrichment? {
+    if fail { throw InferenceError.invalidResponse }
+    return Enrichment(
+      title: "Useful Project Notes", description: nil, keywords: [], provider: "fixture")
+  }
+}
+
+@Test func enrichedPlansPreserveFilesAndFallbackOnFailures() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let file = root.appendingPathComponent("2026-10-04_18-30-00.png")
+  try makePNG(file)
+  let before = try Data(contentsOf: file)
+  let inventory = try DirectoryScanner(minimumAge: 0).scan(directory: root, timeZone: .gmt)
+  let planner = EnrichedPlanner(enricher: FixtureEnricher()) { _ in RecognizedText(lines: []) }
+  let plan = try await planner.plan(inventory)
+  #expect(plan.proposals.first?.destinationName == "2026-10-04_18-30-00_useful-project-notes.png")
+  #expect(plan.warnings.isEmpty)
+  let failing = EnrichedPlanner(enricher: FixtureEnricher(fail: true)) { _ in
+    RecognizedText(lines: [])
+  }
+  let fallback = try await failing.plan(inventory)
+  #expect(fallback.proposals == (try RenamePlanner.plan(inventory)).proposals)
+  #expect(fallback.warnings.count == 1)
+  #expect(try Data(contentsOf: file) == before)
+  try Data("changed".utf8).write(to: file)
+  let stale = try await planner.plan(inventory)
+  #expect(stale.proposals == fallback.proposals)
+  #expect(stale.warnings.first?.reason.contains("Source changed") == true)
+}

@@ -84,8 +84,10 @@ validation, and source-byte preservation. They assert recognizable text without
 depending on exact confidence scores, which can change with macOS models. No
 personal image belongs in the repository.
 
-Later ordinary tests cover persistence, failure recovery, metadata round trips,
-and a fake inference endpoint. Spotlight indexing and real oMLX inference are
+Inference tests inject a transport to check request content/authentication, local
+endpoint validation, invalid/truncated output, source revalidation, and timestamp
+fallback. They require no model server. Later tests will cover persistence,
+failure recovery, and metadata round trips. Spotlight indexing and real oMLX inference are
 explicit integration checks, separated from deterministic tests.
 
 The Git-ignored `IMPLEMENTATION_PROGRESS.md` is the local working journal. Keep

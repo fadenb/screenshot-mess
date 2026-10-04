@@ -31,6 +31,13 @@ public struct AppleOCR {
   public func recognize(
     file: URL, languages: [String] = [], minimumConfidence: Float = 0
   ) throws -> OCRResult {
+    try recognize(data: readImage(file), languages: languages, minimumConfidence: minimumConfidence)
+  }
+
+  public func recognize(
+    data bytes: Data, languages: [String] = [], minimumConfidence: Float = 0
+  ) throws -> OCRResult {
+    guard !bytes.isEmpty, bytes.count <= maximumBytes else { throw OCRError.unreadableImage }
     guard minimumConfidence.isFinite, (0...1).contains(minimumConfidence) else {
       throw OCRError.invalidConfidence
     }
@@ -46,7 +53,6 @@ public struct AppleOCR {
       }
       request.recognitionLanguages = languages
     }
-    let bytes = try readImage(file)
     guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
       let type = CGImageSourceGetType(source) as String?,
       ["public.png", "public.jpeg"].contains(type),

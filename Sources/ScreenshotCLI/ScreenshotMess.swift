@@ -4,7 +4,7 @@ import ScreenshotCore
 import ScreenshotInfrastructure
 
 @main
-struct ScreenshotMess: ParsableCommand {
+struct ScreenshotMess: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "screenshot-mess",
     abstract: "Preserve and organize screenshots locally.",
@@ -40,17 +40,56 @@ struct Scan: ParsableCommand {
   }
 }
 
-struct Plan: ParsableCommand {
+struct Plan: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     abstract: "Print a JSON rename plan; no files are renamed.",
     discussion:
-      "Uses timestamp names. Redirect stdout to save a plan outside the screenshot directory."
+      "Uses timestamps, or local image + OCR titles with --model. No files are modified."
   )
 
   @OptionGroup var options: DirectoryOptions
 
-  func run() throws {
-    try writeJSON(RenamePlanner.plan(options.inventory()))
+  @Option(help: "oMLX model ID. Omit to use timestamp names without inference.")
+  var model: String?
+
+  @Option(help: "Local oMLX API base URL (numeric loopback only).")
+  var omlxURL = "http://127.0.0.1:8000/v1"
+
+  @Option(help: "API key file. Alternatively set SCREENSHOT_MESS_OMLX_API_KEY.")
+  var apiKeyFile: String?
+
+  @Option(help: "Maximum seconds per local inference request, including model loading.")
+  var timeout: Double = 120
+
+  @Option(name: .long, help: "Apple OCR language; repeat for multiple languages.")
+  var language: [String] = []
+
+  func run() async throws {
+    guard let model else {
+      try writeJSON(RenamePlanner.plan(options.inventory()))
+      return
+    }
+    let key: String?
+    if let apiKeyFile {
+      do {
+        key = try String(contentsOfFile: apiKeyFile, encoding: .utf8)
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+      } catch {
+        throw ValidationError("Cannot read the specified oMLX API key file.")
+      }
+    } else {
+      key = ProcessInfo.processInfo.environment["SCREENSHOT_MESS_OMLX_API_KEY"]
+    }
+    if !language.isEmpty {
+      let supported = try VisionCapabilities.recognitionLanguages()
+      for value in language where !supported.contains(value) {
+        throw ValidationError("Unsupported OCR language: \(value)")
+      }
+    }
+    let enricher = try OMLXEnricher(baseURL: omlxURL, model: model, apiKey: key, timeout: timeout)
+    let plan = try await EnrichedPlanner(enricher: enricher, languages: language)
+      .plan(options.inventory())
+    try writeJSON(plan)
   }
 }
 
@@ -106,6 +145,6 @@ struct Doctor: ParsableCommand {
     }
     print("Apple Vision: available (accurate text recognition)")
     print("Languages: \(languages.joined(separator: ", "))")
-    print("Vision-model enrichment: disabled; no inference server required")
+    print("Vision-model enrichment: optional via plan --model; no server required for OCR")
   }
 }
