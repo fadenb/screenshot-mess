@@ -28,6 +28,16 @@ case "${1:-check}" in
     ;;
   swift)
     shift
+    # Swift 6.4's SwiftBuild backend can omit this plugin on incremental CLT
+    # test builds. Use the selected toolchain's plugin when it is present.
+    if [[ ${1:-} == test ]]; then
+      swift_binary=$(/usr/bin/xcrun --sdk macosx --find swift)
+      testing_plugins="${swift_binary%/usr/bin/swift}/usr/lib/swift/host/plugins/testing"
+      if [[ -f "$testing_plugins/libTestingMacros.dylib" ]]; then
+        exec /usr/bin/xcrun --sdk macosx swift "$@" \
+          -Xswiftc -plugin-path -Xswiftc "$testing_plugins"
+      fi
+    fi
     exec /usr/bin/xcrun --sdk macosx swift "$@"
     ;;
   format)

@@ -14,6 +14,9 @@ commands go through `/usr/bin/xcrun`; entering the shell does not select an old
 Nix compiler. `DEVELOPER_DIR` can explicitly select an installed Xcode.
 The wrapper also sets SwiftLint's documented `XCODE_DEFAULT_TOOLCHAIN_OVERRIDE`
 to the selected compiler's root so SourceKit comes from that same toolchain.
+For toolchains that contain `host/plugins/testing/libTestingMacros.dylib`, test
+commands explicitly supply that plugin directory. This fixes missing Swift
+Testing macros observed on incremental Swift 6.4 Command Line Tools builds.
 
 This is not yet a hermetic Nix build of the application. CI uses a macOS 26
 runner; Apple's toolchain and runner image may receive updates. Record toolchain
