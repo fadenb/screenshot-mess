@@ -12,6 +12,7 @@ struct ScreenshotMess: AsyncParsableCommand {
       "Organize screenshots immediately, or use plan for a read-only preview.",
     subcommands: [
       Organize.self, Doctor.self, Scan.self, Plan.self, OCR.self, Resume.self, Undo.self,
+      Metadata.self, MetadataCheck.self,
     ],
     defaultSubcommand: Organize.self)
 }
@@ -26,13 +27,13 @@ struct DirectoryOptions: ParsableArguments {
   @Flag(help: "Reprocess files ending in _SM-renamed instead of skipping them.")
   var includeRenamed = false
 
-  func inventory() throws -> FolderInventory {
+  func inventory(includingRenamed: Bool = false) throws -> FolderInventory {
     guard let zone = TimeZone(identifier: timeZone) else {
       throw ValidationError("Unknown time zone: \(timeZone)")
     }
     let inventory = try DirectoryScanner().scan(
       directory: URL(fileURLWithPath: directory, isDirectory: true), timeZone: zone)
-    guard !includeRenamed else { return inventory }
+    guard !includeRenamed && !includingRenamed else { return inventory }
     let done = inventory.images.filter {
       ($0.name as NSString).deletingPathExtension.hasSuffix("_SM-renamed")
     }
@@ -87,6 +88,27 @@ struct Plan: AsyncParsableCommand {
 }
 
 struct NamingOptions: ParsableArguments {
+
+  @Flag(help: "Disable analysis caching (plan always runs without a cache).")
+  var noCache = false
+
+  @Flag(help: "Recompute analysis and replace cached results.")
+  var refreshCache = false
+
+  @Option(help: "Local cache directory. Defaults to ~/Library/Caches/screenshot-mess.")
+  var cacheDirectory: String?
+
+  func cache(progress: PlanProgress) -> AnalysisCache? {
+    guard !noCache else { return nil }
+    do {
+      return try AnalysisCache(
+        directory: cacheDirectory.map { URL(fileURLWithPath: $0) } ?? AnalysisCache.defaultDirectory
+      )
+    } catch {
+      progress.update("Analysis cache unavailable; continuing without caching.")
+      return nil
+    }
+  }
 
   @Option(help: "oMLX model ID. Omit to use Apple OCR titles without a server.")
   var model: String?

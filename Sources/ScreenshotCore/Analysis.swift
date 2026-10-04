@@ -1,5 +1,5 @@
 /// OCR remains independent of optional model-generated interpretation.
-public struct RecognizedText: Sendable, Equatable {
+public struct RecognizedText: Codable, Sendable, Equatable {
   public let lines: [String]
 
   public init(lines: [String]) {
@@ -9,7 +9,7 @@ public struct RecognizedText: Sendable, Equatable {
   public var transcript: String { lines.joined(separator: "\n") }
 }
 
-public struct Enrichment: Sendable, Equatable {
+public struct Enrichment: Codable, Sendable, Equatable {
   public let title: String?
   public let description: String?
   public let keywords: [String]
@@ -25,7 +25,13 @@ public struct Enrichment: Sendable, Equatable {
 
 /// Image bytes and OCR are inputs only; an enricher cannot mutate screenshot files.
 public protocol ScreenshotEnricher: Sendable {
+  /// Change when model, prompt, or inference settings change. Nil disables result caching.
+  var cacheIdentifier: String? { get }
   func enrich(image: [UInt8], text: RecognizedText) async throws -> Enrichment?
+}
+
+extension ScreenshotEnricher {
+  public var cacheIdentifier: String? { nil }
 }
 
 public struct NoEnrichment: ScreenshotEnricher {

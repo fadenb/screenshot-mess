@@ -6,17 +6,32 @@ import ScreenshotCore
 public struct EnrichedPlanner: Sendable {
   private let enricher: any ScreenshotEnricher
   private let recognize: @Sendable (Data) throws -> RecognizedText
+  private let cache: AnalysisCache?
+  private let ocrKey: String
+  private let refreshCache: Bool
 
-  public init(enricher: any ScreenshotEnricher, languages: [String] = []) {
+  public init(
+    enricher: any ScreenshotEnricher, languages: [String] = [],
+    cache: AnalysisCache? = nil, refreshCache: Bool = false
+  ) {
     self.enricher = enricher
+    self.cache = cache
+    self.refreshCache = refreshCache
+    ocrKey =
+      "vision-accurate-autodetect-correction-v1/\(ProcessInfo.processInfo.operatingSystemVersionString)/\(languages.joined(separator: ","))"
     recognize = { try AppleOCR().recognize(data: $0, languages: languages).recognizedText }
   }
 
   init(
-    enricher: any ScreenshotEnricher, recognize: @escaping @Sendable (Data) throws -> RecognizedText
+    enricher: any ScreenshotEnricher, cache: AnalysisCache? = nil,
+    ocrKey: String = "fixture", refreshCache: Bool = false,
+    recognize: @escaping @Sendable (Data) throws -> RecognizedText
   ) {
     self.enricher = enricher
     self.recognize = recognize
+    self.cache = cache
+    self.ocrKey = ocrKey
+    self.refreshCache = refreshCache
   }
 
   private struct Prepared: Sendable {
@@ -28,6 +43,7 @@ public struct EnrichedPlanner: Sendable {
   public func plan(
     _ inventory: FolderInventory, markRenamed: Bool = false,
     progress: @escaping @Sendable (String) -> Void = { _ in },
+    analysisReady: (ImageRecord, RecognizedText, Enrichment?) throws -> Void = { _, _, _ in },
     ready: (RenameProposal, Bool) throws -> Void = { _, _ in }
   ) async throws -> RenamePlan {
     _ = try RenamePlanner.plan(inventory)
@@ -57,6 +73,7 @@ public struct EnrichedPlanner: Sendable {
           images[index + 1], directory: inventory.directory,
           label: "[\(index + 2)/\(images.count)]", progress: progress) : nil
       var title: String?
+      var enrichment: Enrichment?
       let warningStart = warnings.count
       do {
         let input = try prepared.get()
@@ -64,8 +81,26 @@ public struct EnrichedPlanner: Sendable {
           warnings.append(
             SkippedFile(name: image.name, reason: "Apple OCR failed; using image evidence only."))
         }
-        progress("\(label): generating title (next image OCR may run alongside)")
-        title = try await enricher.enrich(image: Array(input.data), text: input.text)?.title
+        let key = try AnalysisCache.key([
+          "enrichment-v1", image.identity.sha256, enricher.cacheIdentifier ?? "",
+          ocrKey, input.text.transcript,
+        ])
+        if enricher.cacheIdentifier != nil && !input.ocrFailed {
+          enrichment = cached(Enrichment.self, key: key, progress: progress)
+        }
+        if enrichment != nil {
+          progress("\(label): model/title cache hit")
+        } else {
+          progress("\(label): generating title (next image OCR may run alongside)")
+          enrichment = try await enricher.enrich(image: Array(input.data), text: input.text)
+          if let enrichment, let value = enrichment.title,
+            NamingPolicy.safeTitle(value) != "screenshot",
+            enricher.cacheIdentifier != nil, !input.ocrFailed
+          {
+            store(enrichment, key: key, progress: progress)
+          }
+        }
+        title = enrichment?.title
         if let value = title, NamingPolicy.safeTitle(value) == "screenshot" { title = nil }
         if title == nil {
           warnings.append(
@@ -87,6 +122,9 @@ public struct EnrichedPlanner: Sendable {
             reason: reason + " Timestamp fallback in preview; original left for retry."))
       }
       for warning in warnings.dropFirst(warningStart) { progress("\(label): \(warning.reason)") }
+      if case .success(let input) = prepared {
+        try analysisReady(image, input.text, enrichment)
+      }
       let single = FolderInventory(
         directory: inventory.directory, timeZone: inventory.timeZone,
         images: [image], skipped: [], occupiedNames: occupied)
@@ -124,9 +162,15 @@ public struct EnrichedPlanner: Sendable {
       let data = try ArchiveIO.read(descriptor, limit: 100 * 1024 * 1024)
       guard ArchiveIO.hash(data) == image.identity.sha256 else { throw ArchiveError.changedSource }
       try Task.checkCancellation()
+      let key = try AnalysisCache.key(["ocr-v1", image.identity.sha256, ocrKey])
+      if let text = cached(RecognizedText.self, key: key, progress: progress) {
+        progress("\(label) \(image.name): OCR cache hit")
+        return Prepared(data: data, text: text, ocrFailed: false)
+      }
       progress("\(label) \(image.name): Apple OCR")
       do {
         let text = try recognize(data)
+        store(text, key: key, progress: progress)
         progress("\(label) \(image.name): OCR ready; title/rename pipeline continues")
         return Prepared(data: data, text: text, ocrFailed: false)
       } catch {
@@ -135,11 +179,28 @@ public struct EnrichedPlanner: Sendable {
       }
     }
   }
+
+  private func cached<T: Decodable>(
+    _ type: T.Type, key: String, progress: @Sendable (String) -> Void
+  ) -> T? {
+    guard !refreshCache else { return nil }
+    do { return try cache?.value(type, key: key) } catch {
+      progress("Cache read failed; recomputing analysis.")
+      return nil
+    }
+  }
+
+  private func store(_ value: some Encodable, key: String, progress: @Sendable (String) -> Void) {
+    do { try cache?.store(value, key: key) } catch {
+      progress("Cache write failed; analysis remains usable for this run.")
+    }
+  }
 }
 
 /// No server is required: use a short readable OCR line when a model is not selected.
 public struct OCRTitleEnricher: ScreenshotEnricher {
   public init() {}
+  public var cacheIdentifier: String? { "apple-ocr-title-first-line-eight-words-v1" }
   public func enrich(image: [UInt8], text: RecognizedText) async throws -> Enrichment? {
     let line = text.lines.first { $0.filter(\.isLetter).count >= 3 }
     let title = line.map {

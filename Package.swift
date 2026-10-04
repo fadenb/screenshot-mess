@@ -12,7 +12,9 @@ let package = Package(
   ],
   targets: [
     .target(name: "ScreenshotCore"),
-    .target(name: "ScreenshotInfrastructure", dependencies: ["ScreenshotCore"]),
+    .target(
+      name: "ScreenshotInfrastructure", dependencies: ["ScreenshotCore"],
+      linkerSettings: [.linkedLibrary("sqlite3")]),
     .executableTarget(
       name: "ScreenshotCLI",
       dependencies: [

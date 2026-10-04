@@ -8,8 +8,8 @@ and image evidence. The default CLI immediately applies successful titles;
 
 - `ScreenshotCore`: value types and pure policy. No filesystem, database,
   networking, or Apple Vision dependencies.
-- `ScreenshotInfrastructure`: adapters for Apple Vision and, later, filesystem
-  operations, SQLite, metadata, and local inference. Depends on Core.
+- `ScreenshotInfrastructure`: adapters for Apple Vision, filesystem operations,
+  SQLite, search metadata, and local inference. Depends on Core.
 - `ScreenshotCLI`: Argument Parser commands and dependency assembly. Depends on
   Core and Infrastructure. A later UI can reuse these libraries.
 
@@ -50,8 +50,49 @@ compares names conservatively across case and Unicode normalization. The planner
 never assumes another planned rename has freed its source name. Duplicate image
 content remains represented by separate records.
 
-GRDB and metadata adapters will be introduced when used. No database, image-content
-mutation, folder watcher, or hidden background process exists yet.
+SQLite uses the macOS SDK's SQLite3 module directly. No image-content mutation,
+folder watcher, or hidden background process exists yet.
+
+## Analysis caching and search comments
+
+`AnalysisCache` holds a single locked SQLite connection with a versioned schema,
+prepared statements, bounded JSON payloads and a busy timeout. WAL lives in local
+`~/Library/Caches/screenshot-mess`, outside OneDrive and the operation journal.
+OCR lookahead and inference serialize only their short cache operations. Cache
+errors never make analysis unavailable; corrupt payloads are misses. The cache
+stores no image data, filenames, paths to screenshots, or credentials. Directory
+and database creation use private permissions. Cache entries have no expiry yet.
+
+Keys hash length-delimited JSON components: image SHA-256 plus OCR settings and OS
+version; model results additionally include the exact OCR text, endpoint, model,
+prompt and inference settings. Nil/unusable results and failed OCR are not cached.
+Model IDs do not detect replaced weights: `--refresh-cache` handles that case.
+The pure preview does not open a cache or write metadata.
+
+`SearchMetadata` opens the scanned inode without following symlinks and verifies
+identity/hash before and after attaching binary-plist string extended attributes.
+`com.apple.metadata:kMDItemFinderComment` carries title and OCR evidence; a private
+attribute records our exact contribution. Existing comments are preserved. Updates
+replace only an unchanged suffix matching that contribution; edited content remains.
+Each attribute write is atomic, but the pair is not a transaction. An interruption
+can retain an old contribution alongside a new one, rather than discard user text.
+External comment edits have a small check/write race because xattrs have no CAS;
+the directory lock coordinates this tool's runs only. No screenshot byte backup is
+needed because the image stream is never rewritten. Rename undo leaves comments intact.
+
+Metadata failures warn and allow naming to proceed; the metadata-only command can
+retry marked images. `mdimport` requests indexing once per batch, and `metadata-check`
+compares the current comment with MDItem metadata and verifies the exact path occurs
+in a scoped `mdfind` query. A successful import request alone is not proof of indexing.
+PNG/JPEG comment indexing has an explicit integration test because Spotlight depends
+on the host, sandbox, filesystem and indexing configuration. xattrs are not portable
+embedded metadata; cloud sync preservation is provider-dependent. Embedded XMP/EXIF
+editing and its separate preservation requirements remain future work.
+
+References: [SQLite WAL and filesystem constraints](https://www.sqlite.org/wal.html),
+[SQLite PRAGMA settings](https://www.sqlite.org/pragma.html),
+[Apple Spotlight attribute definitions](https://developer.apple.com/library/archive/documentation/CoreServices/Reference/MetadataAttributesRef/Reference/CommonAttrs.html),
+[ExifTool XMP support](https://exiftool.org/TagNames/XMP.html).
 
 ## Original-byte archives
 

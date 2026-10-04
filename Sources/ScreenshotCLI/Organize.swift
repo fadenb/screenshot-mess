@@ -11,6 +11,9 @@ struct Organize: AsyncParsableCommand {
   @OptionGroup var options: DirectoryOptions
   @OptionGroup var naming: NamingOptions
 
+  @Flag(help: "Rename without attaching searchable OCR/title comments.")
+  var noMetadata = false
+
   func run() async throws {
     let progress = PlanProgress(quiet: naming.quiet)
     defer { progress.stop() }
@@ -24,25 +27,34 @@ struct Organize: AsyncParsableCommand {
     )
     var renamed = 0
     var retry = 0
+    let metadata = MetadataReporter(
+      directory: URL(fileURLWithPath: inventory.directory), progress: progress)
     do {
-      let plan = try await EnrichedPlanner(enricher: enricher, languages: naming.language)
-        .plan(
-          inventory, markRenamed: true, progress: progress.update,
-          ready: { proposal, usable in
-            guard usable else {
-              retry += 1
-              return
-            }
-            guard proposal.needsRename else { return }
-            progress.update(
-              "Renaming: \(proposal.source.name) → \(proposal.destinationName)"
-            )
-            try session.apply(proposal)
-            renamed += 1
-            progress.update("Renamed: \(proposal.destinationName)")
-          })
+      let plan = try await EnrichedPlanner(
+        enricher: enricher, languages: naming.language,
+        cache: naming.cache(progress: progress), refreshCache: naming.refreshCache
+      )
+      .plan(
+        inventory, markRenamed: true, progress: progress.update,
+        analysisReady: { image, text, enrichment in
+          if !noMetadata { metadata.write(image: image, text: text, enrichment: enrichment) }
+        },
+        ready: { proposal, usable in
+          guard usable else {
+            retry += 1
+            return
+          }
+          guard proposal.needsRename else { return }
+          progress.update(
+            "Renaming: \(proposal.source.name) → \(proposal.destinationName)"
+          )
+          try session.apply(proposal)
+          renamed += 1
+          progress.update("Renamed: \(proposal.destinationName)")
+        })
+      if !noMetadata { metadata.finish() }
       print(
-        "Renamed \(renamed) images; \(retry) left for retry; \(plan.skipped.count) entries skipped; \(plan.warnings.count) warnings."
+        "Renamed \(renamed) images; \(retry) left for retry; \(plan.skipped.count) entries skipped; \(plan.warnings.count + metadata.warnings) warnings."
       )
       print("Run record: \(session.runDirectory.path)")
     } catch {

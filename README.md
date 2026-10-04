@@ -11,8 +11,9 @@ through an existing oMLX service is optional.
 ## Current status
 
 The default command organizes screenshots: extract text, generate a title, and
-immediately rename each successful image without copying it. `plan` is a read-only
-preview for debugging. Metadata writing and Finder search are still pending.
+immediately rename each successful image without copying it. OCR and generated
+titles are cached in SQLite and attached as searchable macOS metadata. `plan` is
+a read-only preview for debugging.
 
 ## Getting started
 
@@ -137,3 +138,67 @@ renaming; then it verifies and syncs the destination. No copy-and-delete fallbac
 is used. One organizer can operate on a folder at a time. Unsupported durability
 or exclusive-rename operations fail with files retained. Existing filesystem
 metadata and image bytes stay on the same inode. No embedded metadata is edited.
+
+## Analysis cache
+
+Normal organization and the `metadata` command use a small SQLite database at
+`~/Library/Caches/screenshot-mess/analysis.sqlite3`. It stores OCR text and usable
+model results, never image copies or API keys. The default location is local to
+your Mac, outside cloud-synced screenshot folders. SQLite comes with macOS; no
+database server or additional Swift dependency is needed.
+
+Cache keys include the image SHA-256, OCR languages/OS version, model, endpoint,
+prompt and inference settings. Renaming an image does not invalidate its cache.
+Failed OCR and unusable model responses are retried. Cache failures fall back to
+normal analysis. Progress reports OCR and model cache hits.
+
+- `--refresh-cache` recomputes results and updates the cache. Use this if model
+  weights change under the same model ID.
+- `--no-cache` disables cache reads and writes.
+- `--cache-directory /local/path` overrides the location; use a local directory,
+  not a network or cloud-synced folder.
+- `plan` remains completely read-only and does not use the cache.
+
+The cache contains recognized screenshot text, so treat it as private local data.
+It is disposable and can be removed while the tool is stopped. Entries currently
+have no automatic expiry. Already-renamed files are still skipped by organization;
+use `metadata` to enrich them without changing their names.
+
+## Searchable metadata
+
+Organization now attaches the title and OCR text to the image's Spotlight comment
+(`kMDItemFinderComment`). Existing comments are preserved; subsequent runs update
+only the tool's unchanged contribution. User edits to that contribution are kept.
+Image bytes, embedded metadata, and filenames are not changed by metadata writing.
+Use `--no-metadata` on the normal command to disable it. Metadata failures are
+reported separately and do not prevent a safe rename.
+
+To add metadata to existing images, **including already-renamed screenshots**:
+
+```sh
+nix develop -c just run metadata "$HOME/Documents" \
+  --model unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit \
+  --api-key-file "$HOME/.config/opencode/omlx-api-key"
+```
+
+Omit `--model` to use Apple OCR alone. This command does not rename anything.
+Runs performed before caching was implemented must be analyzed once; later runs
+reuse their results. `undo` continues to restore filenames only, retaining comments.
+
+The tool requests Spotlight import after writing comments. Indexing is asynchronous;
+once indexed, search for words from the OCR/title in Finder, or use Finder's
+**Spotlight comment** search criterion. To verify a particular file's current
+comment and actual Spotlight search result:
+
+```sh
+just run metadata-check /path/to/screenshot.png
+```
+
+Comments are macOS extended attributes, not embedded XMP/EXIF. Their preservation
+across cloud providers, exports, or other filesystems depends on those systems.
+Spotlight must be enabled for the folder and the image must be locally available.
+Comments are bounded to 60 KiB, with generated text truncated at 32 KiB and a warning;
+the full OCR result remains in the cache when successfully cached. Existing comments
+that would exceed the limit are left intact. The private `com.screenshot-mess.search-comment-v1`
+attribute records the tool's contribution for updates. Finder's Get Info comment
+display may differ from the indexed attribute; `metadata-check` verifies search.

@@ -93,8 +93,13 @@ interruptions before/after rename, journal write failure, changed sources, locks
 and destinations created in the final syscall window. CLI checks must use generated
 fixtures and isolated fake servers, never a user's screenshot folder.
 
-Later tests will cover metadata round trips. Spotlight indexing and real oMLX inference are
-explicit integration checks, separated from deterministic tests.
+Cache tests verify persistence, invalidation, reuse after rename, and retry of
+unusable titles. Metadata tests verify comment round trips, idempotence, existing
+comment preservation, limits, unchanged image bytes/identity, and compatibility
+with rename/undo. Spotlight indexing and real oMLX inference are explicit integration
+checks, separated from deterministic tests. Use a normal indexed fixture folder
+for Spotlight checks; temporary directories may be excluded, and sandboxed queries
+may incorrectly report the server disabled. Never change system indexing settings.
 
 The Git-ignored `IMPLEMENTATION_PROGRESS.md` is the local working journal. Keep
 it updated after changes and verification. Do not put activity logs in commits.

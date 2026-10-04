@@ -5,6 +5,8 @@ binary_dir=$(./scripts/apple-toolchain swift build --show-bin-path)
 binary="$binary_dir/screenshot-mess"
 "$binary" --help >/dev/null
 "$binary" ocr --help >/dev/null
+"$binary" metadata --help >/dev/null
+"$binary" metadata-check --help >/dev/null
 "$binary" doctor
 if "$binary" unsupported-command >/dev/null 2>&1; then
   echo "Unknown command unexpectedly succeeded" >&2
