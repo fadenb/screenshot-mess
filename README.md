@@ -36,7 +36,9 @@ Nix pins development tools and runtime dependencies locally to this project.
 Apple's Swift toolchain remains an explicit host prerequisite. No system Nix
 configuration changes are required.
 
-Scanning covers top-level PNG/JPEG files only. Symlinks, hidden entries, corrupt
+Scanning covers top-level PNG/JPEG files only. The selected directory may be a
+symlink (for example, Documents linked to OneDrive); plans store its resolved
+path. Symlinked files inside it, hidden entries, corrupt
 images, files over 100 MiB, and files modified within the last two seconds are
 skipped with a reason. All existing names are reserved when planning, including
 names belonging to skipped entries. Duplicate images are retained.

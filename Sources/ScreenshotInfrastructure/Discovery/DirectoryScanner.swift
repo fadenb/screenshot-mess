@@ -10,7 +10,7 @@ public enum ScanError: Error, LocalizedError {
 
   public var errorDescription: String? {
     switch self {
-    case .invalidDirectory(let path): "Not a real directory (symlinks are excluded): \(path)"
+    case .invalidDirectory(let path): "Not a directory: \(path)"
     case .unreadable(let message): message
     }
   }
@@ -29,9 +29,16 @@ public struct DirectoryScanner {
   public func scan(
     directory: URL, timeZone: TimeZone, now: Date = Date()
   ) throws -> FolderInventory {
-    let root = directory.standardizedFileURL
+    // Follow the explicitly selected folder (e.g. Documents linked to OneDrive),
+    // while retaining no-follow reads for individual image entries.
+    let root = directory.resolvingSymlinksInPath().standardizedFileURL
     var info = stat()
-    guard lstat(root.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
+    guard lstat(root.path, &info) == 0 else {
+      let code = errno
+      throw ScanError.unreadable(
+        "Cannot access directory \(root.path): \(String(cString: strerror(code))) (POSIX \(code))")
+    }
+    guard info.st_mode & S_IFMT == S_IFDIR else {
       throw ScanError.invalidDirectory(root.path)
     }
     let names = try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()

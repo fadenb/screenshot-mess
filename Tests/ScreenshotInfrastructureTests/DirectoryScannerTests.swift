@@ -84,15 +84,44 @@ private func zone() throws -> TimeZone { try #require(TimeZone(identifier: "UTC"
   }
 }
 
-@Test func missingAndSymlinkRootsFail() throws {
+@Test func scanResolvesSelectedDirectoryLinksButSkipsImageLinks() throws {
+  try withFixtureFolder { folder in
+    let target = folder.appendingPathComponent("OneDrive Documents")
+    try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+    let image = target.appendingPathComponent("image.png")
+    try makePNG(image)
+    let original = try Data(contentsOf: image)
+    try FileManager.default.createSymbolicLink(
+      at: target.appendingPathComponent("image-link.png"), withDestinationURL: image)
+    let link = folder.appendingPathComponent("Documents")
+    try FileManager.default.createSymbolicLink(
+      atPath: link.path, withDestinationPath: "OneDrive Documents")
+    let chain = folder.appendingPathComponent("linked-documents")
+    try FileManager.default.createSymbolicLink(at: chain, withDestinationURL: link)
+    for selected in [link, chain] {
+      let scan = try DirectoryScanner(minimumAge: 0).scan(directory: selected, timeZone: zone())
+      #expect(scan.directory == target.resolvingSymlinksInPath().path)
+      #expect(scan.images.map(\.name) == ["image.png"])
+      #expect(scan.skipped.map(\.name) == ["image-link.png"])
+      #expect(try RenamePlanner.plan(scan).directory == scan.directory)
+    }
+    #expect(try Data(contentsOf: image) == original)
+  }
+}
+
+@Test func missingBrokenAndNonDirectoryRootsFail() throws {
   try withFixtureFolder { folder in
     let scanner = DirectoryScanner()
     let zone = try zone()
-    #expect(throws: (any Error).self) {
-      try scanner.scan(directory: folder.appendingPathComponent("missing"), timeZone: zone)
+    let missing = folder.appendingPathComponent("missing")
+    let broken = folder.appendingPathComponent("broken")
+    try FileManager.default.createSymbolicLink(at: broken, withDestinationURL: missing)
+    let file = folder.appendingPathComponent("file.png")
+    try makePNG(file)
+    let fileLink = folder.appendingPathComponent("file-link")
+    try FileManager.default.createSymbolicLink(at: fileLink, withDestinationURL: file)
+    for selected in [missing, broken, file, fileLink] {
+      #expect(throws: ScanError.self) { try scanner.scan(directory: selected, timeZone: zone) }
     }
-    let link = folder.appendingPathComponent("root-link")
-    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
-    #expect(throws: ScanError.self) { try scanner.scan(directory: link, timeZone: zone) }
   }
 }

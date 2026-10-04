@@ -37,7 +37,9 @@ prints text or JSON and never modifies its input. See
 7. A packaged batch release.
 8. Folder watching with reconciliation and a later SwiftUI interface.
 
-The current scanner reads top-level PNG/JPEG files through no-follow file
+The scanner resolves the explicitly selected directory, including symlinks such
+as Documents pointing to OneDrive, and records that resolved path in inventories
+and plans. Individual symlinked images remain excluded. It reads top-level PNG/JPEG files through no-follow file
 descriptors, bounds input size, validates ImageIO decoding, and compares file
 identity/size/change times before and after reading. Plans record hashes and
 source identities for later revalidation. A scan is not a filesystem lock.

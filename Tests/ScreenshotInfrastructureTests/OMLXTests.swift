@@ -87,7 +87,9 @@ private struct FixtureEnricher: ScreenshotEnricher {
   let file = root.appendingPathComponent("2026-10-04_18-30-00.png")
   try makePNG(file)
   let before = try Data(contentsOf: file)
-  let inventory = try DirectoryScanner(minimumAge: 0).scan(directory: root, timeZone: .gmt)
+  let selected = root.appendingPathComponent("Documents")
+  try FileManager.default.createSymbolicLink(at: selected, withDestinationURL: root)
+  let inventory = try DirectoryScanner(minimumAge: 0).scan(directory: selected, timeZone: .gmt)
   let planner = EnrichedPlanner(enricher: FixtureEnricher()) { _ in RecognizedText(lines: []) }
   let plan = try await planner.plan(inventory)
   #expect(plan.proposals.first?.destinationName == "2026-10-04_18-30-00_useful-project-notes.png")
