@@ -1,9 +1,33 @@
-Screenshot-Mess
-===============
+# Screenshot-Mess
 
-A tool that helps organizing a mess of screenshots collected in a directory.
+A local macOS tool for organizing screenshots that accumulate under timestamped
+filenames. The goal is to extract text with Apple Vision, produce useful names,
+and make screenshots searchable through image metadata and Finder.
 
-Background: I often take screenshots During my normal workday, when I do this, they land up in my documents folder, usually named after the date and time when I took the screenshot. After a while, it is really hard to find anything. So, screenshot mass is a tool that I am creating that has the intent to help with that. It should do things like figure out the main content of the screenshot and use it to create an expressive title. It should also do OCR on text visible in the screenshots and add that to the metadata of the image file so that it can be found when using file search.
+Screenshot preservation comes first: no deletion, no overwriting other files,
+timestamp fallbacks, and recoverable renaming. Local vision-model enrichment
+through an existing oMLX service will be optional and added after the OCR-only
+workflow works.
 
+## Current status
 
+Development scaffold only. The CLI provides read-only Apple Vision diagnostics;
+it does not yet scan, OCR, rename, or modify screenshots.
 
+## Getting started
+
+Requires Apple Silicon macOS 15+, Nix, and Apple Swift 6+/SDK 15+ from Command
+Line Tools or Xcode.
+
+```sh
+nix develop
+just check
+just run doctor
+```
+
+Nix pins development tools and runtime dependencies locally to this project.
+Apple's Swift toolchain remains an explicit host prerequisite. No system Nix
+configuration changes are required.
+
+See [development instructions](docs/development.md) for command details and
+[architecture](docs/architecture.md) for implementation order and safety rules.

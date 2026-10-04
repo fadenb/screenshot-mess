@@ -1,0 +1,17 @@
+# Formatting is owned by swift-format; enable complementary rules explicitly.
+only_rules:
+  - force_cast
+  - force_try
+  - force_unwrapping
+  - implicitly_unwrapped_optional
+  - fatal_error_message
+  - unused_optional_binding
+  - duplicate_imports
+  - empty_count
+  - contains_over_filter_count
+  - discouraged_direct_init
+included:
+  - Sources
+  - Tests
+excluded:
+  - .build

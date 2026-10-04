@@ -1,0 +1,48 @@
+#!/bin/bash
+set -euo pipefail
+
+# Nix manages auxiliary tools. Apple supplies Swift, the SDK, and Vision.
+# Do not let an inherited Nix SDK/toolchain silently change compiler selection.
+unset SDKROOT TOOLCHAINS SWIFT_EXEC SWIFT_DRIVER_SWIFT_FRONTEND_EXEC
+export CLANG_MODULE_CACHE_PATH="$PWD/.build/clang-module-cache"
+
+if [[ $(/usr/bin/uname -s) != Darwin ]]; then
+  echo "Apple Swift and macOS 15+ are required." >&2
+  exit 1
+fi
+
+case "${1:-check}" in
+  check)
+    version=$(/usr/bin/xcrun --sdk macosx swift --version)
+    sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-version)
+    if [[ ! $version =~ Swift\ version\ ([0-9]+) ]] || (( BASH_REMATCH[1] < 6 )); then
+      echo "Swift 6 or newer is required; selected toolchain: $version" >&2
+      exit 1
+    fi
+    if (( ${sdk%%.*} < 15 )); then
+      echo "macOS SDK 15 or newer is required; selected SDK: $sdk" >&2
+      exit 1
+    fi
+    /usr/bin/xcrun --sdk macosx --find swift-format >/dev/null
+    printf '%s\nSDK: %s\n' "$version" "$sdk"
+    ;;
+  swift)
+    shift
+    exec /usr/bin/xcrun --sdk macosx swift "$@"
+    ;;
+  format)
+    shift
+    exec /usr/bin/xcrun --sdk macosx swift-format "$@"
+    ;;
+  lint)
+    shift
+    # Nix's SwiftLint must load SourceKit from the compiler we actually use.
+    swift_binary=$(/usr/bin/xcrun --sdk macosx --find swift)
+    export XCODE_DEFAULT_TOOLCHAIN_OVERRIDE="${swift_binary%/usr/bin/swift}"
+    exec swiftlint "$@"
+    ;;
+  *)
+    echo "Usage: scripts/apple-toolchain {check|swift ...|format ...|lint ...}" >&2
+    exit 2
+    ;;
+esac

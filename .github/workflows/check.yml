@@ -1,0 +1,28 @@
+name: Check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: DeterminateSystems/determinate-nix-action@4d65ea9cab522b6d9f29a170aed23ededc1b27af # v3
+      - name: Check host architecture
+        run: test "$(uname -m)" = arm64
+      - name: Nix formatting and lint checks
+        run: nix flake check --no-update-lock-file
+      - name: Swift build, lint, tests, and CLI smoke checks
+        run: nix develop --no-update-lock-file -c just check
+      - name: Ensure checks did not modify tracked files
+        run: git diff --exit-code

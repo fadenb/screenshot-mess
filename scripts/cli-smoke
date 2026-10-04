@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+
+binary_dir=$(./scripts/apple-toolchain swift build --show-bin-path)
+binary="$binary_dir/screenshot-mess"
+"$binary" --help >/dev/null
+"$binary" doctor
+if "$binary" unsupported-command >/dev/null 2>&1; then
+  echo "Unknown command unexpectedly succeeded" >&2
+  exit 1
+fi
