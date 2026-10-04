@@ -1,6 +1,6 @@
 import Vision
 
-/// A read-only framework probe. OCR processing is a later milestone.
+/// A read-only framework probe using the same accuracy level as AppleOCR.
 public enum VisionCapabilities {
   public static func recognitionLanguages() throws -> [String] {
     let request = VNRecognizeTextRequest()

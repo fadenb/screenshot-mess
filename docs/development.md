@@ -78,9 +78,11 @@ and interruption checkpoints. Fixtures are synthetic and disposable. These tests
 exercise error handling, not actual hardware power-loss behavior. Unsupported
 full-sync storage fails closed; do not replace it with a silent fsync fallback.
 
-The Apple Vision language probe establishes SDK/linker/runtime integration, not
-OCR accuracy. Text-bearing image fixtures and recognition tests arrive with the
-OCR milestone. No personal image belongs in the repository.
+Apple OCR tests render text-bearing PNG/JPEG fixtures with CoreText and exercise
+real Vision recognition, automatic language detection, blank images, input
+validation, and source-byte preservation. They assert recognizable text without
+depending on exact confidence scores, which can change with macOS models. No
+personal image belongs in the repository.
 
 Later ordinary tests cover persistence, failure recovery, metadata round trips,
 and a fake inference endpoint. Spotlight indexing and real oMLX inference are

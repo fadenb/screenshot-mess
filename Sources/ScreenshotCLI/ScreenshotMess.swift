@@ -8,8 +8,9 @@ struct ScreenshotMess: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "screenshot-mess",
     abstract: "Preserve and organize screenshots locally.",
-    discussion: "Read-only scan and rename planning. No screenshot mutations are implemented.",
-    subcommands: [Doctor.self, Scan.self, Plan.self])
+    discussion:
+      "Local Apple OCR, read-only scan, and rename planning. No screenshots are modified.",
+    subcommands: [Doctor.self, Scan.self, Plan.self, OCR.self])
 }
 
 struct DirectoryOptions: ParsableArguments {
@@ -43,13 +44,45 @@ struct Plan: ParsableCommand {
   static let configuration = CommandConfiguration(
     abstract: "Print a JSON rename plan; no files are renamed.",
     discussion:
-      "Timestamp names are used until OCR is implemented. Redirect stdout to save a plan outside the screenshot directory."
+      "Uses timestamp names. Redirect stdout to save a plan outside the screenshot directory."
   )
 
   @OptionGroup var options: DirectoryOptions
 
   func run() throws {
     try writeJSON(RenamePlanner.plan(options.inventory()))
+  }
+}
+
+struct OCR: ParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "ocr", abstract: "Extract text from a PNG/JPEG using on-device Apple Vision.")
+
+  @Argument(help: "Image to read. The original is never modified.")
+  var image: String
+
+  @Option(
+    name: .long,
+    help:
+      "Recognition language, e.g. en-US or de-DE. Repeat for multiple languages; defaults to automatic detection."
+  )
+  var language: [String] = []
+
+  @Option(
+    help: "Discard lines below this confidence (0–1). Defaults to keeping all recognized lines.")
+  var minimumConfidence: Float = 0
+
+  @Flag(help: "Print JSON with transcript and per-line confidence instead of plain text.")
+  var json = false
+
+  func run() throws {
+    let result = try AppleOCR().recognize(
+      file: URL(fileURLWithPath: image), languages: language, minimumConfidence: minimumConfidence)
+    if json {
+      try writeJSON(result)
+    } else if !result.transcript.isEmpty {
+      print(result.transcript)
+    }
   }
 }
 

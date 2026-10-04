@@ -4,6 +4,7 @@ set -euo pipefail
 binary_dir=$(./scripts/apple-toolchain swift build --show-bin-path)
 binary="$binary_dir/screenshot-mess"
 "$binary" --help >/dev/null
+"$binary" ocr --help >/dev/null
 "$binary" doctor
 if "$binary" unsupported-command >/dev/null 2>&1; then
   echo "Unknown command unexpectedly succeeded" >&2
@@ -23,5 +24,13 @@ if "$binary" scan "$fixture_dir" --time-zone Invalid/Zone >/dev/null 2>&1; then
 fi
 if "$binary" plan "$fixture_dir/missing" >/dev/null 2>&1; then
   echo "Missing directory unexpectedly succeeded" >&2
+  exit 1
+fi
+if "$binary" ocr "$fixture_dir/missing.png" --json >/dev/null 2>&1; then
+  echo "OCR of a missing image unexpectedly succeeded" >&2
+  exit 1
+fi
+if "$binary" ocr "$fixture_dir/missing.png" --minimum-confidence 2 >/dev/null 2>&1; then
+  echo "Invalid OCR confidence unexpectedly succeeded" >&2
   exit 1
 fi

@@ -11,8 +11,8 @@ workflow works.
 
 ## Current status
 
-The CLI provides read-only Apple Vision diagnostics, image discovery, and JSON
-rename plans. It does not yet OCR, rename, or modify screenshots.
+The CLI extracts text locally with Apple Vision, discovers images, and produces
+JSON rename plans. It does not rename or modify screenshots yet.
 
 The preservation library can now create and verify independent original-byte
 archives. It is not yet exposed as a CLI command; operation journaling and
@@ -27,6 +27,8 @@ Line Tools or Xcode.
 nix develop
 just check
 just run doctor
+just run ocr /path/to/screenshot.png
+just run ocr /path/to/screenshot.png --language de-DE --language en-US --json
 just run scan /path/to/screenshots --time-zone Europe/Berlin
 just run plan /path/to/screenshots --time-zone Europe/Berlin
 ```
@@ -40,7 +42,15 @@ images, files over 100 MiB, and files modified within the last two seconds are
 skipped with a reason. All existing names are reserved when planning, including
 names belonging to skipped entries. Duplicate images are retained.
 
-Until OCR is available, proposed names use timestamps with collision suffixes.
+The `ocr` command prints recognized text, or JSON with a transcript and per-line
+confidence using `--json`. It uses Apple's accurate recognition with language
+correction and automatic language detection unless `--language` is supplied.
+`--minimum-confidence 0.5` optionally filters uncertain lines (default: keep all).
+PNG/JPEG inputs are limited to 100 MiB; symlinks are rejected. Blank images produce
+empty text successfully. Processing runs on-device without oMLX or Tesseract.
+
+Rename plans currently use timestamps with collision suffixes; using OCR text
+for proposed names is a later step.
 Dates use ISO style (`YYYY-MM-DD`) and a 24-hour clock throughout. JSON timestamps
 use ISO 8601; filenames use `YYYY-MM-DD_HH-mm-ss` with filesystem-safe separators.
 Timestamps come from recognized 24-hour English macOS screenshot filenames or existing

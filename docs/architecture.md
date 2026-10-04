@@ -18,12 +18,20 @@ image bytes, not writable file handles. `NoEnrichment` is the initial default.
 Future model output must go through deterministic filename validation; it never
 chooses paths or performs filesystem operations.
 
+`AppleOCR` uses Vision's accurate text recognition on bounded PNG/JPEG snapshots.
+It honors image orientation, enables language correction, and returns text lines
+with confidence scores. Automatic language detection is the default; callers can
+provide supported recognition languages and a minimum confidence. `OCRResult`
+converts to `RecognizedText` for the optional enrichment interface. The `ocr` CLI
+prints text or JSON and never modifies its input. See
+[Apple's text-recognition guide](https://developer.apple.com/documentation/vision/recognizing-text-in-images).
+
 ## Implementation order
 
 1. Nix/Swift scaffold, diagnostics, and automated checks.
 2. Read-only discovery and deterministic timestamp-based rename planning.
-3. Verified preservation, no-overwrite apply/undo, and crash recovery.
-4. Apple Vision OCR, confidence/language configuration, and caching.
+3. Verified original-byte preservation and standalone read-only Apple Vision OCR.
+4. OCR-based naming, safe apply/undo with operation journaling, and OCR caching.
 5. Image metadata and verified Finder search.
 6. A packaged OCR-only batch release.
 7. Optional oMLX enrichment using the existing localhost service.
