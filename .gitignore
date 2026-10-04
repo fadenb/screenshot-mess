@@ -1,0 +1,38 @@
+# Local implementation journal; never commit activity records.
+/IMPLEMENTATION_PROGRESS.md
+
+# Swift Package Manager build output and machine-specific configuration.
+.build/
+.swiftpm/
+# Package.resolved is intentionally tracked.
+
+# Xcode user state (shared project configuration remains tracked).
+xcuserdata/
+*.xcuserstate
+/DerivedData/
+
+# Nix build links and optional direnv state.
+/result
+/result-*
+.direnv/
+# flake.lock is intentionally tracked.
+
+# Local credentials and environment overrides.
+.env
+.env.*
+!.env.example
+
+# Generated reports and disposable local test data.
+/coverage/
+/test-results/
+/.local/
+# Committed synthetic fixtures belong in Tests/Fixtures/.
+
+# macOS filesystem metadata.
+.DS_Store
+._*
+
+# Editor temporary files.
+*.swp
+*.swo
+*~
