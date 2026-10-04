@@ -47,6 +47,15 @@ private func inventory(_ names: [String], occupied: [String] = []) -> FolderInve
       == "2026-10-04_19-31-08_screenshot.png")
 }
 
+@Test func markedNamesKeepCaptureDateIndependentOfTitle() throws {
+  let date = try #require(
+    NamingPolicy.timestamp(in: "Screenshot 2026-07-14 at 19.24.31 (2).png", timeZone: utc()))
+  let name = NamingPolicy.filename(
+    capturedAt: date, timeZone: try utc(),
+    title: "Meeting in 2030", fileExtension: "png", sequence: 2, markRenamed: true)
+  #expect(name == "2026-07-14_19-24-31_meeting-in-2030_002_SM-renamed.png")
+}
+
 @Test(arguments: [
   "Screenshot 2026-02-30 at 10.00.00.png",
   "Screenshot 2026-10-04 at 25.00.00.png",

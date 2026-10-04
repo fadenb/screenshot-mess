@@ -4,6 +4,11 @@ public struct RenameProposal: Codable, Sendable, Equatable {
   public let source: ImageRecord
   public let destinationName: String
   public var needsRename: Bool { source.name != destinationName }
+
+  public init(source: ImageRecord, destinationName: String) {
+    self.source = source
+    self.destinationName = destinationName
+  }
 }
 
 public struct RenamePlan: Encodable, Sendable {
@@ -13,6 +18,17 @@ public struct RenamePlan: Encodable, Sendable {
   public let proposals: [RenameProposal]
   public let skipped: [SkippedFile]
   public let warnings: [SkippedFile]
+
+  public init(
+    directory: String, timeZone: String, proposals: [RenameProposal], skipped: [SkippedFile],
+    warnings: [SkippedFile]
+  ) {
+    self.directory = directory
+    self.timeZone = timeZone
+    self.proposals = proposals
+    self.skipped = skipped
+    self.warnings = warnings
+  }
 }
 
 public enum PlanningError: Error {
@@ -23,7 +39,8 @@ public enum PlanningError: Error {
 
 public enum RenamePlanner {
   public static func plan(
-    _ inventory: FolderInventory, titles: [String: String] = [:], warnings: [SkippedFile] = []
+    _ inventory: FolderInventory, titles: [String: String] = [:], warnings: [SkippedFile] = [],
+    markRenamed: Bool = false
   ) throws -> RenamePlan {
     guard let timeZone = TimeZone(identifier: inventory.timeZone) else {
       throw PlanningError.invalidTimeZone(inventory.timeZone)
@@ -48,7 +65,8 @@ public enum RenamePlanner {
       repeat {
         destination = NamingPolicy.filename(
           capturedAt: image.capturedAt, timeZone: timeZone, title: titles[image.name],
-          fileExtension: fileExtension, sequence: sequence)
+          fileExtension: fileExtension, sequence: sequence,
+          markRenamed: markRenamed && titles[image.name] != nil)
         if destination == image.name || !occupied.contains(NamingPolicy.collisionKey(destination)) {
           break
         }

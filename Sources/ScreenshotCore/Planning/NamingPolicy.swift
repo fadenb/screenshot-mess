@@ -9,7 +9,7 @@ public enum NamingPolicy {
 
   public static func filename(
     capturedAt: Date, timeZone: TimeZone, title: String? = nil, fileExtension: String,
-    sequence: Int = 1
+    sequence: Int = 1, markRenamed: Bool = false
   ) -> String {
     let formatter = DateFormatter()
     formatter.calendar = Calendar(identifier: .gregorian)
@@ -17,7 +17,9 @@ public enum NamingPolicy {
     formatter.timeZone = timeZone
     formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
     let suffix = sequence > 1 ? "_\(String(format: "%03d", sequence))" : ""
-    return "\(formatter.string(from: capturedAt))_\(safeTitle(title))\(suffix).\(fileExtension)"
+    let marker = markRenamed ? "_SM-renamed" : ""
+    return
+      "\(formatter.string(from: capturedAt))_\(safeTitle(title))\(suffix)\(marker).\(fileExtension)"
   }
 
   /// Only letters/numbers survive; path syntax and control characters become separators.
@@ -44,7 +46,7 @@ public enum NamingPolicy {
   public static func timestamp(in name: String, timeZone: TimeZone) -> Date? {
     let stem = (name as NSString).deletingPathExtension
     let pattern =
-      #"^(?:Screenshot |Screen Shot )?(\d{4})-(\d{2})-(\d{2})[ _](?:at )?(\d{2})[.:_-](\d{2})[.:_-](\d{2})(?:_.*)?$"#
+      #"^(?:Screenshot |Screen Shot )?(\d{4})-(\d{2})-(\d{2})[ _](?:at )?(\d{2})[.:_-](\d{2})[.:_-](\d{2})(?:_.*| \(\d+\))?$"#
     guard let expression = try? NSRegularExpression(pattern: pattern),
       let match = expression.firstMatch(in: stem, range: NSRange(stem.startIndex..., in: stem))
     else { return nil }

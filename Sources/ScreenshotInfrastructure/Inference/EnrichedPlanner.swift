@@ -2,87 +2,149 @@ import Darwin
 import Foundation
 import ScreenshotCore
 
-/// Sequential inference keeps local model memory use predictable. All reads use the scanned snapshot.
-public struct EnrichedPlanner {
+/// One OCR lookahead overlaps one model request. No unbounded task or image queue.
+public struct EnrichedPlanner: Sendable {
   private let enricher: any ScreenshotEnricher
-  private let recognize: (Data) throws -> RecognizedText
+  private let recognize: @Sendable (Data) throws -> RecognizedText
 
   public init(enricher: any ScreenshotEnricher, languages: [String] = []) {
     self.enricher = enricher
     recognize = { try AppleOCR().recognize(data: $0, languages: languages).recognizedText }
   }
 
-  init(enricher: any ScreenshotEnricher, recognize: @escaping (Data) throws -> RecognizedText) {
+  init(
+    enricher: any ScreenshotEnricher, recognize: @escaping @Sendable (Data) throws -> RecognizedText
+  ) {
     self.enricher = enricher
     self.recognize = recognize
   }
 
+  private struct Prepared: Sendable {
+    let data: Data
+    let text: RecognizedText
+    let ocrFailed: Bool
+  }
+
   public func plan(
-    _ inventory: FolderInventory, progress: (String) -> Void = { _ in }
+    _ inventory: FolderInventory, markRenamed: Bool = false,
+    progress: @escaping @Sendable (String) -> Void = { _ in },
+    ready: (RenameProposal, Bool) throws -> Void = { _, _ in }
   ) async throws -> RenamePlan {
-    // Validate inventory names before using them for filesystem access.
     _ = try RenamePlanner.plan(inventory)
-    let directory = try ArchiveIO.directory(URL(fileURLWithPath: inventory.directory))
-    defer { close(directory) }
-    var titles: [String: String] = [:]
+    let images = inventory.images.sorted { $0.name < $1.name }
+    var pending: Task<Prepared, Error>?
+    defer { pending?.cancel() }
+    if let first = images.first {
+      pending = prepare(
+        first, directory: inventory.directory, label: "[1/\(images.count)]", progress: progress)
+    }
+    var proposals: [RenameProposal] = []
+    var occupied = inventory.occupiedNames
     var warnings: [SkippedFile] = []
-    for (index, image) in inventory.images.sorted(by: { $0.name < $1.name }).enumerated() {
+    for (index, image) in images.enumerated() {
       try Task.checkCancellation()
-      let label = "[\(index + 1)/\(inventory.images.count)] \(image.name)"
+      let label = "[\(index + 1)/\(images.count)] \(image.name)"
+      let prepared: Result<Prepared, Error>
+      if let task = pending {
+        prepared = await task.result
+      } else {
+        throw ArchiveError.invalidRecord
+      }
+      try Task.checkCancellation()
+      pending =
+        index + 1 < images.count
+        ? prepare(
+          images[index + 1], directory: inventory.directory,
+          label: "[\(index + 2)/\(images.count)]", progress: progress) : nil
+      var title: String?
       let warningStart = warnings.count
-      progress("\(label): reading image")
       do {
-        let data = try Self.snapshot(image, directory: directory)
-        let text: RecognizedText
-        progress("\(label): Apple OCR")
-        do {
-          text = try recognize(data)
-        } catch {
-          text = RecognizedText(lines: [])
+        let input = try prepared.get()
+        if input.ocrFailed {
           warnings.append(
             SkippedFile(name: image.name, reason: "Apple OCR failed; using image evidence only."))
-          progress("\(label): OCR failed; continuing with image evidence")
         }
-        progress("\(label): waiting for local model")
-        let result = try await enricher.enrich(image: Array(data), text: text)
-        if let title = result?.title {
-          titles[image.name] = title
-        } else {
+        progress("\(label): generating title (next image OCR may run alongside)")
+        title = try await enricher.enrich(image: Array(input.data), text: input.text)?.title
+        if let value = title, NamingPolicy.safeTitle(value) == "screenshot" { title = nil }
+        if title == nil {
           warnings.append(
-            SkippedFile(name: image.name, reason: "No model title; using timestamp fallback."))
+            SkippedFile(
+              name: image.name,
+              reason: "No usable title; timestamp fallback in preview. Original left for retry."))
         }
       } catch is CancellationError {
         throw CancellationError()
       } catch {
         try Task.checkCancellation()
-        // Never echo a server response, screenshot text, or credentials into diagnostics.
-        let reason: String
-        if let inference = error as? InferenceError {
-          reason = inference.localizedDescription
-        } else if error is ArchiveError {
-          reason = "Source changed or could not be read."
-        } else {
-          reason = "Local inference unavailable or timed out."
-        }
+        let reason =
+          (error as? InferenceError)?.localizedDescription
+          ?? (error is ArchiveError
+            ? "Source changed or could not be read." : "Local inference unavailable or timed out.")
         warnings.append(
-          SkippedFile(name: image.name, reason: reason + " Using timestamp fallback."))
+          SkippedFile(
+            name: image.name,
+            reason: reason + " Timestamp fallback in preview; original left for retry."))
       }
-      for warning in warnings.dropFirst(warningStart) {
-        progress("\(label): \(warning.reason)")
+      for warning in warnings.dropFirst(warningStart) { progress("\(label): \(warning.reason)") }
+      let single = FolderInventory(
+        directory: inventory.directory, timeZone: inventory.timeZone,
+        images: [image], skipped: [], occupiedNames: occupied)
+      let planned = try RenamePlanner.plan(
+        single, titles: title.map { [image.name: $0] } ?? [:], markRenamed: markRenamed)
+      guard let proposal = planned.proposals.first else { throw ArchiveError.invalidRecord }
+      occupied.append(proposal.destinationName)
+      proposals.append(proposal)
+      if let title {
+        progress("\(label): title: \(title) → \(proposal.destinationName)")
+      } else {
+        progress("\(label): timestamp fallback (no rename)")
       }
-      progress("\(label): \(titles[image.name] == nil ? "timestamp fallback" : "title ready")")
+      try ready(proposal, title != nil)
     }
-    return try RenamePlanner.plan(inventory, titles: titles, warnings: warnings)
+    return RenamePlan(
+      directory: inventory.directory, timeZone: inventory.timeZone,
+      proposals: proposals, skipped: inventory.skipped, warnings: warnings)
   }
 
-  private static func snapshot(_ image: ImageRecord, directory: Int32) throws -> Data {
-    let descriptor = try ArchiveIO.openEntry(directory, image.name)
-    defer { close(descriptor) }
-    guard ArchiveIO.matches(try ArchiveIO.info(descriptor), image.identity) else {
-      throw ArchiveError.changedSource
+  private func prepare(
+    _ image: ImageRecord, directory: String, label: String,
+    progress: @escaping @Sendable (String) -> Void
+  ) -> Task<Prepared, Error> {
+    Task.detached {
+      try Task.checkCancellation()
+      progress("\(label) \(image.name): reading image")
+      let root = try ArchiveIO.directory(URL(fileURLWithPath: directory))
+      defer { close(root) }
+      let descriptor = try ArchiveIO.openEntry(root, image.name)
+      defer { close(descriptor) }
+      guard ArchiveIO.matches(try ArchiveIO.info(descriptor), image.identity) else {
+        throw ArchiveError.changedSource
+      }
+      let data = try ArchiveIO.read(descriptor, limit: 100 * 1024 * 1024)
+      guard ArchiveIO.hash(data) == image.identity.sha256 else { throw ArchiveError.changedSource }
+      try Task.checkCancellation()
+      progress("\(label) \(image.name): Apple OCR")
+      do {
+        let text = try recognize(data)
+        progress("\(label) \(image.name): OCR ready; title/rename pipeline continues")
+        return Prepared(data: data, text: text, ocrFailed: false)
+      } catch {
+        progress("\(label) \(image.name): OCR failed; continuing with image evidence")
+        return Prepared(data: data, text: RecognizedText(lines: []), ocrFailed: true)
+      }
     }
-    let data = try ArchiveIO.read(descriptor, limit: 100 * 1024 * 1024)
-    guard ArchiveIO.hash(data) == image.identity.sha256 else { throw ArchiveError.changedSource }
-    return data
+  }
+}
+
+/// No server is required: use a short readable OCR line when a model is not selected.
+public struct OCRTitleEnricher: ScreenshotEnricher {
+  public init() {}
+  public func enrich(image: [UInt8], text: RecognizedText) async throws -> Enrichment? {
+    let line = text.lines.first { $0.filter(\.isLetter).count >= 3 }
+    let title = line.map {
+      $0.split(whereSeparator: \.isWhitespace).prefix(8).joined(separator: " ")
+    }
+    return Enrichment(title: title, description: nil, keywords: [], provider: "apple-ocr")
   }
 }

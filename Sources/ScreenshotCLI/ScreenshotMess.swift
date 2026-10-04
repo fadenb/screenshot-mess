@@ -9,8 +9,11 @@ struct ScreenshotMess: AsyncParsableCommand {
     commandName: "screenshot-mess",
     abstract: "Preserve and organize screenshots locally.",
     discussion:
-      "Local Apple OCR, read-only scan, and rename planning. No screenshots are modified.",
-    subcommands: [Doctor.self, Scan.self, Plan.self, OCR.self])
+      "Organize screenshots immediately, or use plan for a read-only preview.",
+    subcommands: [
+      Organize.self, Doctor.self, Scan.self, Plan.self, OCR.self, Resume.self, Undo.self,
+    ],
+    defaultSubcommand: Organize.self)
 }
 
 struct DirectoryOptions: ParsableArguments {
@@ -20,12 +23,27 @@ struct DirectoryOptions: ParsableArguments {
   @Option(help: "Time zone for filename timestamps. Defaults to the system time zone.")
   var timeZone: String = TimeZone.current.identifier
 
+  @Flag(help: "Reprocess files ending in _SM-renamed instead of skipping them.")
+  var includeRenamed = false
+
   func inventory() throws -> FolderInventory {
     guard let zone = TimeZone(identifier: timeZone) else {
       throw ValidationError("Unknown time zone: \(timeZone)")
     }
-    return try DirectoryScanner().scan(
+    let inventory = try DirectoryScanner().scan(
       directory: URL(fileURLWithPath: directory, isDirectory: true), timeZone: zone)
+    guard !includeRenamed else { return inventory }
+    let done = inventory.images.filter {
+      ($0.name as NSString).deletingPathExtension.hasSuffix("_SM-renamed")
+    }
+    return FolderInventory(
+      directory: inventory.directory, timeZone: inventory.timeZone,
+      images: inventory.images.filter {
+        !($0.name as NSString).deletingPathExtension.hasSuffix("_SM-renamed")
+      },
+      skipped: inventory.skipped
+        + done.map { SkippedFile(name: $0.name, reason: "Already renamed by Screenshot-Mess") },
+      occupiedNames: inventory.occupiedNames)
   }
 }
 
@@ -44,12 +62,33 @@ struct Plan: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     abstract: "Print a JSON rename plan; no files are renamed.",
     discussion:
-      "Uses timestamps, or local image + OCR titles with --model. No files are modified."
+      "Uses Apple OCR, or local image + OCR titles with --model. No files are modified."
   )
 
   @OptionGroup var options: DirectoryOptions
 
-  @Option(help: "oMLX model ID. Omit to use timestamp names without inference.")
+  @OptionGroup var naming: NamingOptions
+
+  func run() async throws {
+    let progress = PlanProgress(quiet: naming.quiet)
+    defer { progress.stop() }
+    let enricher = try naming.enricher()
+    progress.update("Scanning \(options.directory) (preview only)")
+    let inventory = try options.inventory()
+    progress.update(
+      "Found \(inventory.images.count) images; \(inventory.skipped.count) entries skipped")
+    let plan = try await EnrichedPlanner(enricher: enricher, languages: naming.language)
+      .plan(inventory, markRenamed: true, progress: progress.update)
+    try writeJSON(plan)
+    progress.update(
+      "Done: \(plan.proposals.count) proposals; \(plan.warnings.count) warnings. Preview only: no files renamed."
+    )
+  }
+}
+
+struct NamingOptions: ParsableArguments {
+
+  @Option(help: "oMLX model ID. Omit to use Apple OCR titles without a server.")
   var model: String?
 
   @Option(help: "Local oMLX API base URL (numeric loopback only).")
@@ -67,18 +106,14 @@ struct Plan: AsyncParsableCommand {
   @Flag(help: "Hide progress messages on stderr. JSON output and errors are unchanged.")
   var quiet = false
 
-  func run() async throws {
-    let progress = PlanProgress(quiet: quiet)
-    defer { progress.stop() }
-    guard let model else {
-      progress.update("Scanning \(options.directory)")
-      let inventory = try options.inventory()
-      let plan = try RenamePlanner.plan(inventory)
-      try writeJSON(plan)
-      progress.update(
-        "Done: \(plan.proposals.count) proposals; \(plan.skipped.count) entries skipped")
-      return
+  func enricher() throws -> any ScreenshotEnricher {
+    if !language.isEmpty {
+      let supported = try VisionCapabilities.recognitionLanguages()
+      for value in language where !supported.contains(value) {
+        throw ValidationError("Unsupported OCR language: \(value)")
+      }
     }
+    guard let model else { return OCRTitleEnricher() }
     let key: String?
     if let apiKeyFile {
       do {
@@ -90,24 +125,7 @@ struct Plan: AsyncParsableCommand {
     } else {
       key = ProcessInfo.processInfo.environment["SCREENSHOT_MESS_OMLX_API_KEY"]
     }
-    if !language.isEmpty {
-      let supported = try VisionCapabilities.recognitionLanguages()
-      for value in language where !supported.contains(value) {
-        throw ValidationError("Unsupported OCR language: \(value)")
-      }
-    }
-    let enricher = try OMLXEnricher(baseURL: omlxURL, model: model, apiKey: key, timeout: timeout)
-    progress.update("Scanning \(options.directory)")
-    let inventory = try options.inventory()
-    progress.update(
-      "Found \(inventory.images.count) images; \(inventory.skipped.count) entries skipped. "
-        + "Model: \(model); request timeout: \(timeout)s")
-    let plan = try await EnrichedPlanner(enricher: enricher, languages: language)
-      .plan(inventory, progress: progress.update)
-    try writeJSON(plan)
-    progress.update(
-      "Done: \(plan.proposals.count) proposals; \(plan.warnings.count) warnings; "
-        + "\(plan.skipped.count) entries skipped")
+    return try OMLXEnricher(baseURL: omlxURL, model: model, apiKey: key, timeout: timeout)
   }
 }
 
@@ -143,7 +161,7 @@ struct OCR: ParsableCommand {
   }
 }
 
-private func writeJSON(_ value: some Encodable) throws {
+func writeJSON(_ value: some Encodable) throws {
   let encoder = JSONEncoder()
   encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
   encoder.dateEncodingStrategy = .iso8601

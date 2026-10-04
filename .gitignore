@@ -1,5 +1,7 @@
 # Local implementation journal; never commit activity records.
 /IMPLEMENTATION_PROGRESS.md
+# Runtime original-byte archives and recovery records.
+.screenshot-mess/
 
 # Swift Package Manager build output and machine-specific configuration.
 .build/

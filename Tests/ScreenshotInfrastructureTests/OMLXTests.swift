@@ -91,29 +91,38 @@ private struct FixtureEnricher: ScreenshotEnricher {
   try FileManager.default.createSymbolicLink(at: selected, withDestinationURL: root)
   let inventory = try DirectoryScanner(minimumAge: 0).scan(directory: selected, timeZone: .gmt)
   let planner = EnrichedPlanner(enricher: FixtureEnricher()) { _ in RecognizedText(lines: []) }
-  var events: [String] = []
-  let plan = try await planner.plan(inventory) { events.append($0) }
+  let events = ProgressEvents()
+  let plan = try await planner.plan(inventory, progress: events.append)
   #expect(plan.proposals.first?.destinationName == "2026-10-04_18-30-00_useful-project-notes.png")
   #expect(plan.warnings.isEmpty)
-  #expect(events.count == 4)
-  #expect(events.allSatisfy { $0.hasPrefix("[1/1] \(file.lastPathComponent):") })
-  #expect(events[1].hasSuffix("Apple OCR"))
-  #expect(events[2].hasSuffix("waiting for local model"))
-  #expect(events[3].hasSuffix("title ready"))
+  #expect(events.values.count == 5)
+  #expect(events.values.allSatisfy { $0.hasPrefix("[1/1] \(file.lastPathComponent):") })
+  #expect(events.values[1].hasSuffix("Apple OCR"))
+  #expect(events.values[2].contains("OCR ready"))
+  #expect(events.values[3].contains("generating title"))
+  #expect(events.values[4].contains("title: Useful Project Notes"))
   let failing = EnrichedPlanner(enricher: FixtureEnricher(fail: true)) { _ in
     RecognizedText(lines: [])
   }
-  events.removeAll()
-  let fallback = try await failing.plan(inventory) { events.append($0) }
+  events.clear()
+  let fallback = try await failing.plan(inventory, progress: events.append)
   #expect(fallback.proposals == (try RenamePlanner.plan(inventory)).proposals)
   #expect(fallback.warnings.count == 1)
-  #expect(events.contains { $0.contains("oMLX did not return") })
-  #expect(events.last?.hasSuffix("timestamp fallback") == true)
+  #expect(events.values.contains { $0.contains("oMLX did not return") })
+  #expect(events.values.last?.contains("timestamp fallback") == true)
   #expect(try Data(contentsOf: file) == before)
   try Data("changed".utf8).write(to: file)
-  events.removeAll()
-  let stale = try await planner.plan(inventory) { events.append($0) }
+  events.clear()
+  let stale = try await planner.plan(inventory, progress: events.append)
   #expect(stale.proposals == fallback.proposals)
   #expect(stale.warnings.first?.reason.contains("Source changed") == true)
-  #expect(!events.contains { $0.contains("waiting for local model") })
+  #expect(!events.values.contains { $0.contains("generating title") })
+}
+
+final class ProgressEvents: @unchecked Sendable {
+  private let lock = NSLock()
+  private var messages: [String] = []
+  var values: [String] { lock.withLock { messages } }
+  func append(_ message: String) { lock.withLock { messages.append(message) } }
+  func clear() { lock.withLock { messages.removeAll() } }
 }

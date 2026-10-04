@@ -1,7 +1,8 @@
 # Architecture
 
-Apple OCR and timestamp planning work without a model. Optional local inference
-now supplies descriptive filename proposals; mutation support remains separate.
+Apple OCR supplies titles without a model. Optional local inference combines OCR
+and image evidence. The default CLI immediately applies successful titles;
+`plan` retains a read-only preview path.
 
 ## Targets
 
@@ -14,7 +15,7 @@ now supplies descriptive filename proposals; mutation support remains separate.
 
 `RecognizedText` stores the original OCR output. `Enrichment` represents optional
 generated interpretation separately. `ScreenshotEnricher` receives values and
-image bytes, not writable file handles. `NoEnrichment` is the initial default.
+image bytes, not writable file handles. `OCRTitleEnricher` is the server-free default.
 Model output goes through deterministic filename validation; it never
 chooses paths or performs filesystem operations.
 
@@ -49,7 +50,8 @@ compares names conservatively across case and Unicode normalization. The planner
 never assumes another planned rename has freed its source name. Duplicate image
 content remains represented by separate records.
 
-GRDB and metadata adapters will be introduced when used. No database, image mutation, folder watcher, or hidden background process exists yet.
+GRDB and metadata adapters will be introduced when used. No database, image-content
+mutation, folder watcher, or hidden background process exists yet.
 
 ## Original-byte archives
 
@@ -82,7 +84,37 @@ This first archive format preserves image bytes (including embedded metadata)
 and scanned identity/capture information. It does not yet preserve extended
 attributes, ACLs, Finder tags, or other filesystem metadata. Capturing those and
 testing their restoration is required before the metadata-editing release.
-Apply/undo, durable operation journals, and crash reconciliation remain pending.
+Rename/undo preserves the existing inode and its metadata. Restoring filesystem
+metadata from archive copies remains outside this byte-archive format.
+
+## Immediate organization and recovery
+
+The default `organize` command holds a per-directory advisory lock, scans once,
+and commits each viable title through `RenameSession` before the next model
+request. Marked `_SM-renamed` filenames are skipped by default on later runs.
+Failed titles leave original names unchanged and can be retried.
+
+Each run lives under `.screenshot-mess/<UUID>`. Its manifest pins the canonical
+source directory and filesystem identity. Every operation has a fresh UUID,
+verified original-byte archive, and an exclusively created JSON intent with the
+source identity/hash and destination name. Intent is fully synced before
+`renameatx_np(..., RENAME_EXCL)`. This uses Apple's
+[exclusive rename capability](https://developer.apple.com/documentation/foundation/urlresourcevalues/volumesupportsexclusiverenaming).
+The source is revalidated before rename, and the resulting destination is
+verified afterward. Directory changes and the target are synced before success.
+
+Recovery derives completion from which name holds the recorded identity/hash.
+Exactly one of source and destination must exist; both or neither are conflicts.
+Archives are reverified before recovery. Undo records its intent durably first,
+so a later resume continues undo. No automatic rollback or deletion occurs when
+a run stops. Partial or malformed intent records fail closed. Tests simulate
+interruptions and I/O errors; this is not hardware power-loss testing.
+
+The advisory lock coordinates this tool, not OneDrive or external editors.
+macOS does not offer a compare-inode-and-rename primitive: a concurrent source
+replacement in the final syscall window is detected by post-rename verification.
+The archived original remains retained, and the tool stops for manual inspection.
+Archives preserve bytes; exclusive rename retains inode metadata in place.
 
 ## File-safety contract
 
@@ -113,6 +145,9 @@ or environment variable; the client never modifies the server configuration.
 `EnrichedPlanner` revalidates scanned identity and SHA-256 using bounded no-follow
 reads. Apple OCR and the model preview use the same bytes. The oriented JPEG
 preview is re-encoded without copying source metadata. Inference is sequential,
+overlapped with one detached OCR preparation task for the next image. There is
+no unbounded task queue and at most two prepared images. Per-image progress is
+thread-safe and includes the title and full timestamped destination. Requests run
 with thinking disabled in the request and a 128-token output budget. A complete
 JSON title is required; truncated, malformed, multiline, or path-like output is
 rejected. All accepted titles still pass through `NamingPolicy`.
@@ -120,5 +155,5 @@ rejected. All accepted titles still pass through `NamingPolicy`.
 Failures are recorded as per-image `warnings` alongside timestamp fallback
 proposals. Errors do not echo response bodies, OCR content, or keys. A failed
 Apple OCR request can still produce a title from image evidence. Plans remain
-snapshots: future application must revalidate sources again. Model output quality
-is not guaranteed and no screenshot mutation is implemented.
+snapshots: `RenameSession` revalidates sources before acting. Model output quality
+is not guaranteed; failed titles are not automatically applied or marked complete.
