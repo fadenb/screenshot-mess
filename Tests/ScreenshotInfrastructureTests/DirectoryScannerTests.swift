@@ -5,7 +5,7 @@ import ScreenshotCore
 import ScreenshotInfrastructure
 import Testing
 
-private func withFixtureFolder(_ body: (URL) throws -> Void) throws {
+func withFixtureFolder(_ body: (URL) throws -> Void) throws {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
   defer { try? FileManager.default.removeItem(at: folder) }
@@ -13,7 +13,7 @@ private func withFixtureFolder(_ body: (URL) throws -> Void) throws {
 }
 
 /// Generate tiny synthetic images; no personal screenshot or external binary is needed.
-private func makePNG(_ url: URL) throws {
+func makePNG(_ url: URL) throws {
   let context = try #require(
     CGContext(
       data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,

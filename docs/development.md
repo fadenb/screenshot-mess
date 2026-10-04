@@ -71,6 +71,13 @@ enrichment. Infrastructure tests generate tiny PNGs in disposable directories
 to verify discovery, preservation, symlink exclusion, limits, and corrupt-file
 handling. CLI smoke tests validate JSON output and argument failures.
 
+Archive tests verify byte-identical independent copies and receipts, stale-source
+rejection, exclusive destinations, symlink rejection, bounds, corrupt archives,
+short/interrupted writes, injected disk-full/permission/I/O errors, sync failure,
+and interruption checkpoints. Fixtures are synthetic and disposable. These tests
+exercise error handling, not actual hardware power-loss behavior. Unsupported
+full-sync storage fails closed; do not replace it with a silent fsync fallback.
+
 The Apple Vision language probe establishes SDK/linker/runtime integration, not
 OCR accuracy. Text-bearing image fixtures and recognition tests arrive with the
 OCR milestone. No personal image belongs in the repository.

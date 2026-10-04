@@ -42,6 +42,39 @@ content remains represented by separate records.
 GRDB and metadata adapters will be introduced when used. No database, inference
 client, image mutation, folder watcher, or hidden background process exists yet.
 
+## Original-byte archives
+
+`VerifiedArchive` is a copy-only infrastructure adapter. Its caller supplies an
+existing source directory, archive directory, and scanned image record. It opens
+directories and files with no-follow descriptors, revalidates the source identity
+and SHA-256, and reserves a fresh UUID directory using exclusive creation. Source
+and archive directory ancestors are resolved normally; these must be trusted
+locations. The final directory components and file entries cannot be symlinks.
+
+Each entry contains `original` (the image's exact bytes) and `receipt.json`
+(versioned source identity, original name, capture timestamp, archive timestamp,
+and entry ID). Entries use owner-only permissions. Files use exclusive creation,
+never truncation or hard-link backups. Reads remain bounded to 100 MiB by default.
+Duplicate images get independent entries; an existing UUID is an error.
+
+The original is fully synced and independently read/hash-checked before writing
+the receipt. The receipt and directory entries are synced before success; full
+sync failures are errors, not silently downgraded guarantees. This follows
+[Apple's exclusive-open semantics](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/open.2.html)
+and [full-sync guidance](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fsync.2.html).
+
+Failures never remove source files or incomplete archive entries. A receipt is
+not a completion flag or permission to mutate a source: `verify` re-reads both
+receipt and original, validates the schema and entry ID, and checks length/hash.
+An interrupted call may leave a valid archive, but future recovery must reverify
+it and durably journal the intended mutation. There is no automatic cleanup.
+
+This first archive format preserves image bytes (including embedded metadata)
+and scanned identity/capture information. It does not yet preserve extended
+attributes, ACLs, Finder tags, or other filesystem metadata. Capturing those and
+testing their restoration is required before the metadata-editing release.
+Apply/undo, durable operation journals, and crash reconciliation remain pending.
+
 ## File-safety contract
 
 - Never delete screenshots, including duplicates.

@@ -14,6 +14,10 @@ workflow works.
 The CLI provides read-only Apple Vision diagnostics, image discovery, and JSON
 rename plans. It does not yet OCR, rename, or modify screenshots.
 
+The preservation library can now create and verify independent original-byte
+archives. It is not yet exposed as a CLI command; operation journaling and
+recovery are the next steps before applying rename plans.
+
 ## Getting started
 
 Requires Apple Silicon macOS 15+, Nix, and Apple Swift 6+/SDK 15+ from Command
