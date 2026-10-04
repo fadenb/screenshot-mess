@@ -66,10 +66,14 @@ started by this development shell.
 
 ## Test strategy
 
-Core tests are deterministic. Infrastructure tests currently verify that Apple
-Vision exposes English recognition, establishing SDK/linker/runtime integration.
-This probe is not an OCR accuracy test. Synthetic image fixtures and OCR tests
-arrive with the OCR milestone. No personal image belongs in the repository.
+Core tests cover naming, timestamp parsing, collision handling, and optional
+enrichment. Infrastructure tests generate tiny PNGs in disposable directories
+to verify discovery, preservation, symlink exclusion, limits, and corrupt-file
+handling. CLI smoke tests validate JSON output and argument failures.
+
+The Apple Vision language probe establishes SDK/linker/runtime integration, not
+OCR accuracy. Text-bearing image fixtures and recognition tests arrive with the
+OCR milestone. No personal image belongs in the repository.
 
 Later ordinary tests cover persistence, failure recovery, metadata round trips,
 and a fake inference endpoint. Spotlight indexing and real oMLX inference are

@@ -33,5 +33,6 @@ smoke: build
 
 check: doctor lint test smoke
 
+[positional-arguments]
 run *args:
-    ./scripts/apple-toolchain swift run --force-resolved-versions screenshot-mess {{args}}
+    ./scripts/apple-toolchain swift run --force-resolved-versions screenshot-mess "$@"

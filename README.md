@@ -11,8 +11,8 @@ workflow works.
 
 ## Current status
 
-Development scaffold only. The CLI provides read-only Apple Vision diagnostics;
-it does not yet scan, OCR, rename, or modify screenshots.
+The CLI provides read-only Apple Vision diagnostics, image discovery, and JSON
+rename plans. It does not yet OCR, rename, or modify screenshots.
 
 ## Getting started
 
@@ -23,11 +23,31 @@ Line Tools or Xcode.
 nix develop
 just check
 just run doctor
+just run scan /path/to/screenshots --time-zone Europe/Berlin
+just run plan /path/to/screenshots --time-zone Europe/Berlin
 ```
 
 Nix pins development tools and runtime dependencies locally to this project.
 Apple's Swift toolchain remains an explicit host prerequisite. No system Nix
 configuration changes are required.
+
+Scanning covers top-level PNG/JPEG files only. Symlinks, hidden entries, corrupt
+images, files over 100 MiB, and files modified within the last two seconds are
+skipped with a reason. All existing names are reserved when planning, including
+names belonging to skipped entries. Duplicate images are retained.
+
+Until OCR is available, proposed names use timestamps with collision suffixes.
+Dates use ISO style (`YYYY-MM-DD`) and a 24-hour clock throughout. JSON timestamps
+use ISO 8601; filenames use `YYYY-MM-DD_HH-mm-ss` with filesystem-safe separators.
+Timestamps come from recognized 24-hour English macOS screenshot filenames or existing
+Screenshot-Mess names, then file creation time, then modification time. Other
+localized or AM/PM filename formats fall back to filesystem timestamps. The selected
+time zone (system default unless specified) interprets filename wall times and
+formats proposed names. Embedded capture dates are not read yet.
+
+Both `scan` and `plan` print JSON. To save a plan, redirect stdout to a new file
+outside the screenshot directory. A plan is a snapshot, not a reservation:
+future apply support must revalidate sources and reject concurrent collisions.
 
 See [development instructions](docs/development.md) for command details and
 [architecture](docs/architecture.md) for implementation order and safety rules.

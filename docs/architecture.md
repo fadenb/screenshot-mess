@@ -29,9 +29,18 @@ chooses paths or performs filesystem operations.
 7. Optional oMLX enrichment using the existing localhost service.
 8. Folder watching with reconciliation and a later SwiftUI interface.
 
+The current scanner reads top-level PNG/JPEG files through no-follow file
+descriptors, bounds input size, validates ImageIO decoding, and compares file
+identity/size/change times before and after reading. Plans record hashes and
+source identities for later revalidation. A scan is not a filesystem lock.
+
+Name allocation is deterministic, reserves all existing directory entries, and
+compares names conservatively across case and Unicode normalization. The planner
+never assumes another planned rename has freed its source name. Duplicate image
+content remains represented by separate records.
+
 GRDB and metadata adapters will be introduced when used. No database, inference
-client, image mutation, folder watcher, or hidden background process exists in
-the scaffold.
+client, image mutation, folder watcher, or hidden background process exists yet.
 
 ## File-safety contract
 
@@ -40,6 +49,7 @@ the scaffold.
 - Keep a verified original before any embedded metadata/image-content edit.
 - Use same-filesystem atomic no-overwrite renames, not copy-then-delete.
 - Retain capture timestamps and deterministic collision suffixes in naming.
+- Use ISO-style dates and 24-hour times; never generate US-style dates or AM/PM.
 - Record pending mutations durably and reconcile interrupted operations.
 - Revalidate file identity before applying a previously generated plan.
 - Treat uncertain recovery states as conflicts; leave files intact.
