@@ -17,25 +17,33 @@ public struct EnrichedPlanner {
     self.recognize = recognize
   }
 
-  public func plan(_ inventory: FolderInventory) async throws -> RenamePlan {
+  public func plan(
+    _ inventory: FolderInventory, progress: (String) -> Void = { _ in }
+  ) async throws -> RenamePlan {
     // Validate inventory names before using them for filesystem access.
     _ = try RenamePlanner.plan(inventory)
     let directory = try ArchiveIO.directory(URL(fileURLWithPath: inventory.directory))
     defer { close(directory) }
     var titles: [String: String] = [:]
     var warnings: [SkippedFile] = []
-    for image in inventory.images.sorted(by: { $0.name < $1.name }) {
+    for (index, image) in inventory.images.sorted(by: { $0.name < $1.name }).enumerated() {
       try Task.checkCancellation()
+      let label = "[\(index + 1)/\(inventory.images.count)] \(image.name)"
+      let warningStart = warnings.count
+      progress("\(label): reading image")
       do {
         let data = try Self.snapshot(image, directory: directory)
         let text: RecognizedText
+        progress("\(label): Apple OCR")
         do {
           text = try recognize(data)
         } catch {
           text = RecognizedText(lines: [])
           warnings.append(
             SkippedFile(name: image.name, reason: "Apple OCR failed; using image evidence only."))
+          progress("\(label): OCR failed; continuing with image evidence")
         }
+        progress("\(label): waiting for local model")
         let result = try await enricher.enrich(image: Array(data), text: text)
         if let title = result?.title {
           titles[image.name] = title
@@ -59,6 +67,10 @@ public struct EnrichedPlanner {
         warnings.append(
           SkippedFile(name: image.name, reason: reason + " Using timestamp fallback."))
       }
+      for warning in warnings.dropFirst(warningStart) {
+        progress("\(label): \(warning.reason)")
+      }
+      progress("\(label): \(titles[image.name] == nil ? "timestamp fallback" : "title ready")")
     }
     return try RenamePlanner.plan(inventory, titles: titles, warnings: warnings)
   }

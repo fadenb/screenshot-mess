@@ -91,18 +91,29 @@ private struct FixtureEnricher: ScreenshotEnricher {
   try FileManager.default.createSymbolicLink(at: selected, withDestinationURL: root)
   let inventory = try DirectoryScanner(minimumAge: 0).scan(directory: selected, timeZone: .gmt)
   let planner = EnrichedPlanner(enricher: FixtureEnricher()) { _ in RecognizedText(lines: []) }
-  let plan = try await planner.plan(inventory)
+  var events: [String] = []
+  let plan = try await planner.plan(inventory) { events.append($0) }
   #expect(plan.proposals.first?.destinationName == "2026-10-04_18-30-00_useful-project-notes.png")
   #expect(plan.warnings.isEmpty)
+  #expect(events.count == 4)
+  #expect(events.allSatisfy { $0.hasPrefix("[1/1] \(file.lastPathComponent):") })
+  #expect(events[1].hasSuffix("Apple OCR"))
+  #expect(events[2].hasSuffix("waiting for local model"))
+  #expect(events[3].hasSuffix("title ready"))
   let failing = EnrichedPlanner(enricher: FixtureEnricher(fail: true)) { _ in
     RecognizedText(lines: [])
   }
-  let fallback = try await failing.plan(inventory)
+  events.removeAll()
+  let fallback = try await failing.plan(inventory) { events.append($0) }
   #expect(fallback.proposals == (try RenamePlanner.plan(inventory)).proposals)
   #expect(fallback.warnings.count == 1)
+  #expect(events.contains { $0.contains("oMLX did not return") })
+  #expect(events.last?.hasSuffix("timestamp fallback") == true)
   #expect(try Data(contentsOf: file) == before)
   try Data("changed".utf8).write(to: file)
-  let stale = try await planner.plan(inventory)
+  events.removeAll()
+  let stale = try await planner.plan(inventory) { events.append($0) }
   #expect(stale.proposals == fallback.proposals)
   #expect(stale.warnings.first?.reason.contains("Source changed") == true)
+  #expect(!events.contains { $0.contains("waiting for local model") })
 }

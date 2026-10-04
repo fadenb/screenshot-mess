@@ -64,6 +64,13 @@ Both `scan` and `plan` print JSON. To save a plan, redirect stdout to a new file
 outside the screenshot directory. A plan is a snapshot, not a reservation:
 future apply support must revalidate sources and reject concurrent collisions.
 
+`plan` reports progress on stderr: scanning, image count, current filename,
+Apple OCR, waiting for the model, and title/fallback outcomes. Elapsed seconds
+and a heartbeat during long stages show that the process is still waiting;
+these are not model token counts or an estimate of remaining time. The final
+summary includes proposal, warning, and skipped-entry counts. Use `--quiet` to
+hide progress. Redirecting stdout to a JSON file leaves progress visible.
+
 See [development instructions](docs/development.md) for command details and
 [architecture](docs/architecture.md) for implementation order and safety rules.
 

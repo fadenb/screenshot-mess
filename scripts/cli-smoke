@@ -18,6 +18,10 @@ plan=$("$binary" plan "$fixture_dir" --time-zone UTC)
 [[ $(/usr/bin/plutil -extract schemaVersion raw -o - - <<< "$inventory") == 1 ]]
 [[ $(/usr/bin/plutil -extract images json -o - - <<< "$inventory") == '[]' ]]
 [[ $(/usr/bin/plutil -extract proposals json -o - - <<< "$plan") == '[]' ]]
+progress=$("$binary" plan "$fixture_dir" 2>&1 >/dev/null)
+[[ "$progress" == *"Scanning"* && "$progress" == *"Done: 0 proposals"* ]]
+quiet_progress=$("$binary" plan "$fixture_dir" --quiet 2>&1 >/dev/null)
+[[ -z "$quiet_progress" ]]
 if "$binary" scan "$fixture_dir" --time-zone Invalid/Zone >/dev/null 2>&1; then
   echo "Invalid time zone unexpectedly succeeded" >&2
   exit 1

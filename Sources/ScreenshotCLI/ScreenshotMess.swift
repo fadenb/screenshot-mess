@@ -64,9 +64,19 @@ struct Plan: AsyncParsableCommand {
   @Option(name: .long, help: "Apple OCR language; repeat for multiple languages.")
   var language: [String] = []
 
+  @Flag(help: "Hide progress messages on stderr. JSON output and errors are unchanged.")
+  var quiet = false
+
   func run() async throws {
+    let progress = PlanProgress(quiet: quiet)
+    defer { progress.stop() }
     guard let model else {
-      try writeJSON(RenamePlanner.plan(options.inventory()))
+      progress.update("Scanning \(options.directory)")
+      let inventory = try options.inventory()
+      let plan = try RenamePlanner.plan(inventory)
+      try writeJSON(plan)
+      progress.update(
+        "Done: \(plan.proposals.count) proposals; \(plan.skipped.count) entries skipped")
       return
     }
     let key: String?
@@ -87,9 +97,17 @@ struct Plan: AsyncParsableCommand {
       }
     }
     let enricher = try OMLXEnricher(baseURL: omlxURL, model: model, apiKey: key, timeout: timeout)
+    progress.update("Scanning \(options.directory)")
+    let inventory = try options.inventory()
+    progress.update(
+      "Found \(inventory.images.count) images; \(inventory.skipped.count) entries skipped. "
+        + "Model: \(model); request timeout: \(timeout)s")
     let plan = try await EnrichedPlanner(enricher: enricher, languages: language)
-      .plan(options.inventory())
+      .plan(inventory, progress: progress.update)
     try writeJSON(plan)
+    progress.update(
+      "Done: \(plan.proposals.count) proposals; \(plan.warnings.count) warnings; "
+        + "\(plan.skipped.count) entries skipped")
   }
 }
 
