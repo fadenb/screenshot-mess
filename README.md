@@ -1,179 +1,121 @@
 # Screenshot-Mess
 
-A local macOS tool for organizing screenshots that accumulate under timestamped
-filenames. The goal is to extract text with Apple Vision, produce useful names,
-and make screenshots searchable through image metadata and Finder.
+> [!WARNING]
+> **This was lazily vibecoded while watching a movie. The quality is exactly what
+> you'd expect from that. Use at your own risk, and keep backups of anything you
+> care about.**
 
-Screenshot preservation comes first: no deletion, no overwriting other files,
-timestamp fallbacks, and recoverable renaming. Local vision-model enrichment
-through an existing oMLX service is optional.
+Organize screenshots on your Mac with useful filenames and searchable text.
+Screenshot-Mess uses Apple Vision OCR and, optionally, a local vision model served
+by oMLX. All analysis runs locally; no Tesseract or cloud inference is required.
 
-## Current status
-
-The default command organizes screenshots: extract text, generate a title, and
-immediately rename each successful image without copying it. OCR and generated
-titles are cached in SQLite and attached as searchable macOS metadata. `plan` is
-a read-only preview for debugging.
-
-## Getting started
-
-Requires Apple Silicon macOS 15+, Nix, and Apple Swift 6+/SDK 15+ from Command
-Line Tools or Xcode.
-
-```sh
-nix develop
-just check
-just run /path/to/screenshots --time-zone Europe/Berlin
-just run doctor
-just run ocr /path/to/screenshot.png
-just run ocr /path/to/screenshot.png --language de-DE --language en-US --json
-just run scan /path/to/screenshots --time-zone Europe/Berlin
-just run plan /path/to/screenshots --time-zone Europe/Berlin
+```text
+Screenshot 2026-10-05 at 14.30.00.png
+                    ↓
+2026-10-05_14-30-00_project-deployment-settings_SM-renamed.png
 ```
 
-Nix pins development tools and runtime dependencies locally to this project.
-Apple's Swift toolchain remains an explicit host prerequisite. No system Nix
-configuration changes are required.
+Each usable title is applied immediately. The capture date always stays at the
+front, independently of the model's title. Already-renamed files are skipped on
+later runs, and unsuccessful titles leave the original filename for retry.
 
-Scanning covers top-level PNG/JPEG files only. The selected directory may be a
-symlink (for example, Documents linked to OneDrive); plans store its resolved
-path. Symlinked files inside it, hidden entries, corrupt
-images, files over 100 MiB, and files modified within the last two seconds are
-skipped with a reason. All existing names are reserved when planning, including
-names belonging to skipped entries. Duplicate images are retained.
-Files ending in `_SM-renamed` before their extension are skipped on subsequent
-runs. Use `--include-renamed` only when you explicitly want to reprocess them.
+- Safe, no-overwrite renames with recovery and undo; no duplicate image backups.
+- Searchable OCR and titles stored as macOS Spotlight comments.
+- Local SQLite caching of OCR and model results.
+- Progress showing proposed names, cache hits, and completed renames.
+- OCR for the next image overlaps the current model request.
 
-The `ocr` command prints recognized text, or JSON with a transcript and per-line
-confidence using `--json`. It uses Apple's accurate recognition with language
-correction and automatic language detection unless `--language` is supplied.
-`--minimum-confidence 0.5` optionally filters uncertain lines (default: keep all).
-PNG/JPEG inputs are limited to 100 MiB; symlinks are rejected. Blank images produce
-empty text successfully. Processing runs on-device without oMLX or Tesseract.
+[User guide](#user-guide) · [Command reference](#command-reference) ·
+[Development](#development) · [Limitations](#limitations)
 
-Without a model, a short readable OCR line supplies the title. Add `--model` for
-descriptive titles from local image interpretation and Apple OCR.
-Dates use ISO style (`YYYY-MM-DD`) and a 24-hour clock throughout. JSON timestamps
-use ISO 8601; filenames use `YYYY-MM-DD_HH-mm-ss` with filesystem-safe separators.
-Timestamps come from recognized 24-hour English macOS screenshot filenames or existing
-Screenshot-Mess names, then file creation time, then modification time. Other
-localized or AM/PM filename formats fall back to filesystem timestamps. The selected
-time zone (system default unless specified) interprets filename wall times and
-formats proposed names. Duplicate screenshot suffixes such as `(2)` preserve the
-original filename date too. Embedded capture dates are not read yet.
+## User guide
 
-Names always follow `YYYY-MM-DD_HH-mm-ss_title_SM-renamed.png` (or JPEG), with a
-collision suffix before the marker when necessary. The timestamp is determined
-independently of the title; a model cannot replace it. Each viable title is
-renamed immediately, before the next model request. Failures keep their current
-names for retry on the next run.
+### Requirements
 
-Both `scan` and `plan` print JSON. To save a plan, redirect stdout to a new file
-outside the screenshot directory. A plan is a preview, not a reservation or an
-instruction to rename. The default organizer performs the actual renames.
+- Apple Silicon Mac running macOS 15 or newer.
+- Apple Command Line Tools or Xcode providing Swift 6+ and a macOS 15+ SDK.
+  Install Command Line Tools with `xcode-select --install` if needed.
+- Nix with flakes enabled.
+- Optional: a running oMLX service with a vision-capable model already installed.
 
-Both workflows report progress on stderr: scanning, image count, current filename,
-Apple OCR, waiting for the model, the proposed title/name, and rename outcomes. Elapsed seconds
-and a heartbeat during long stages show that the process is still waiting;
-these are not model token counts or an estimate of remaining time. The final
-summary includes proposal, warning, and skipped-entry counts. Use `--quiet` to
-hide progress. Redirecting stdout to a JSON file leaves progress visible.
+For now, run the tool from this repository's checkout. A standalone application
+package is not available yet. Nix supplies the project's auxiliary tools; Apple
+Swift and the SDK remain host prerequisites. No system Nix configuration changes
+are needed. The first run may download build dependencies and compile the CLI.
 
-See [development instructions](docs/development.md) for command details and
-[architecture](docs/architecture.md) for implementation order and safety rules.
+### Quick start
 
-## Local model filename proposals
-
-Start your existing oMLX service (`omlx-up` with the current home configuration),
-then use a vision-capable model ID exactly as returned by its `/v1/models` API:
+From the repository directory, check the development toolchain and Apple OCR:
 
 ```sh
-just run /path/to/screenshots --time-zone Europe/Berlin \
+nix develop -c just doctor
+nix develop -c just run doctor
+```
+
+Choose one naming mode below. Both commands rename files immediately; oMLX gives
+visual descriptions, while OCR-only mode needs no model server.
+
+**Organize Documents using Apple OCR alone:**
+
+```sh
+nix develop -c just run "$HOME/Documents" --time-zone Europe/Berlin
+```
+
+This immediately renames files and adds searchable metadata. OCR-only naming uses
+a short readable line from the screenshot. For descriptive titles informed by
+the image's visual content, use your running oMLX service:
+
+```sh
+nix develop -c just run "$HOME/Documents" \
+  --time-zone Europe/Berlin \
   --model unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit \
   --api-key-file "$HOME/.config/opencode/omlx-api-key"
 ```
 
-The cached `mlx-community--Qwen3.6-27B-6bit` model is another option. This project
-neither installs models nor changes the service or system Nix configuration.
-Without `--model`, Apple OCR supplies titles and no server is required.
+Replace the model ID and key-file path with your service's configuration. Use the
+exact model ID exposed by oMLX's `/v1/models` endpoint. Screenshot-Mess does not
+install models, start oMLX, or change its configuration.
 
-The default API URL is `http://127.0.0.1:8000/v1`; `--omlx-url` supports another
-numeric loopback HTTP endpoint. Redirects and proxies are disabled. Authentication
-can alternatively use `SCREENSHOT_MESS_OMLX_API_KEY`; key values are never written
-into plans. `--timeout 180` allows more time for cold model loading (default 120
-seconds per image). Repeat `--language` to select Apple OCR languages.
-
-Each request contains a JPEG preview (maximum dimension 1536 pixels) and up to
-12,000 OCR characters from the same verified source snapshot. One model request
-runs at a time, overlapping OCR for the next image. The bounded pipeline holds
-at most the current and next prepared image. The model supplies only a title; the naming policy sanitizes it,
-retains the ISO timestamp, and resolves collisions. Failed requests, unusable
-responses, or uncertain subjects use timestamp fallback and appear in the plan's
-`warnings` array. Apple OCR failures still allow image-only inference.
-
-To preview without renaming, insert `plan` before the directory. Generated titles
-can be inaccurate; the original name is recorded for undo.
-
-## Recovery and undo
-
-Each organize run prints a directory under `.screenshot-mess/<run-id>` inside the
-selected folder. It contains small, durable records for each rename, including
-the original filename and file identity/hash. Keep this directory for recovery
-and undo. Renaming does not create duplicate image backups. Backups from older
-runs are left untouched; their run records still support recovery and undo.
+To preview first, insert `plan` before the directory, keeping the same options:
 
 ```sh
-just run resume /path/to/screenshots/.screenshot-mess/RUN-ID
-just run undo /path/to/screenshots/.screenshot-mess/RUN-ID
+nix develop -c just run plan "$HOME/Documents" \
+  --time-zone Europe/Berlin \
+  --model unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit \
+  --api-key-file "$HOME/.config/opencode/omlx-api-key"
 ```
 
-`resume` reconciles recorded operations without inference. Run the normal command
-again for remaining unmarked images. `undo` restores original names without
-overwriting files; repeated undo/resume is safe. A partial undo is resumed as an
-undo, never silently reapplied. Ambiguous or changed files stop with a conflict.
+`plan` prints JSON and does **not** rename files, write metadata, or use the cache.
+Run the normal command without `plan` to apply names. There is no separate command
+to apply a saved plan.
 
-Renames are atomic and exclusive on the same filesystem. The tool verifies the
-source identity/hash and syncs the operation record before
-renaming; then it verifies and syncs the destination. No copy-and-delete fallback
-is used. One organizer can operate on a folder at a time. Unsupported durability
-or exclusive-rename operations fail with files retained. Existing filesystem
-metadata and image bytes stay on the same inode. No embedded metadata is edited.
+### What happens during a run
 
-## Analysis cache
+1. Scan top-level PNG/JPEG files and verify their identity and contents.
+2. Load cached analysis or run Apple OCR and the optional local model.
+3. Attach searchable text while preserving existing comments.
+4. Record rename intent, then rename each image with a usable title immediately.
+5. Request Spotlight indexing and print a summary and recovery-record location.
 
-Normal organization and the `metadata` command use a small SQLite database at
-`~/Library/Caches/screenshot-mess/analysis.sqlite3`. It stores OCR text and usable
-model results, never image copies or API keys. The default location is local to
-your Mac, outside cloud-synced screenshot folders. SQLite comes with macOS; no
-database server or additional Swift dependency is needed.
+Progress appears on stderr, including elapsed seconds, proposed titles and names,
+and a heartbeat during long operations. `--quiet` hides progress. A heartbeat
+indicates that processing is still pending; it is not an estimate of completion.
+`scan` and `plan` keep JSON on stdout, so it can be redirected independently.
 
-Cache keys include the image SHA-256, OCR languages/OS version, model, endpoint,
-prompt and inference settings. Renaming an image does not invalidate its cache.
-Failed OCR and unusable model responses are retried. Cache failures fall back to
-normal analysis. Progress reports OCR and model cache hits.
+Names use `YYYY-MM-DD_HH-mm-ss_title_SM-renamed.ext`. Collisions add a sequence
+before the marker, such as `_002_SM-renamed.png`; existing files are never
+overwritten. Duplicate images are kept. Dates use ISO style and a 24-hour clock.
 
-- `--refresh-cache` recomputes results and updates the cache. Use this if model
-  weights change under the same model ID.
-- `--no-cache` disables cache reads and writes.
-- `--cache-directory /local/path` overrides the location; use a local directory,
-  not a network or cloud-synced folder.
-- `plan` remains completely read-only and does not use the cache.
+Capture time comes from a recognized screenshot filename, then file creation
+time, then modification time. The time zone defaults to your system setting;
+`--time-zone` controls interpretation of filename times and output formatting.
+Failed or unusable titles produce timestamp-only fallback proposals in a preview,
+but the organizer leaves those filenames unchanged for retry.
 
-The cache contains recognized screenshot text, so treat it as private local data.
-It is disposable and can be removed while the tool is stopped. Entries currently
-have no automatic expiry. Already-renamed files are still skipped by organization;
-use `metadata` to enrich them without changing their names.
+### Search existing screenshots without renaming them
 
-## Searchable metadata
-
-Organization now attaches the title and OCR text to the image's Spotlight comment
-(`kMDItemFinderComment`). Existing comments are preserved; subsequent runs update
-only the tool's unchanged contribution. User edits to that contribution are kept.
-Image bytes, embedded metadata, and filenames are not changed by metadata writing.
-Use `--no-metadata` on the normal command to disable it. Metadata failures are
-reported separately and do not prevent a safe rename.
-
-To add metadata to existing images, **including already-renamed screenshots**:
+The `metadata` command processes **all eligible images, including `_SM-renamed`
+files**, while keeping their filenames:
 
 ```sh
 nix develop -c just run metadata "$HOME/Documents" \
@@ -181,24 +123,197 @@ nix develop -c just run metadata "$HOME/Documents" \
   --api-key-file "$HOME/.config/opencode/omlx-api-key"
 ```
 
-Omit `--model` to use Apple OCR alone. This command does not rename anything.
-Runs performed before caching was implemented must be analyzed once; later runs
-reuse their results. `undo` continues to restore filenames only, retaining comments.
+Omit the model options to use Apple OCR alone. Images processed before caching was
+introduced need one analysis run; subsequent runs reuse the results.
 
-The tool requests Spotlight import after writing comments. Indexing is asynchronous;
-once indexed, search for words from the OCR/title in Finder, or use Finder's
-**Spotlight comment** search criterion. To verify a particular file's current
-comment and actual Spotlight search result:
+The title and OCR text are stored in `kMDItemFinderComment`. Existing comments
+remain intact, and later runs replace only the tool's unchanged contribution.
+Image bytes and embedded metadata are not rewritten. Metadata errors are reported
+and do not prevent an otherwise safe rename. Use `--no-metadata` on the organizer
+to rename without writing comments.
+
+After Spotlight finishes indexing, search for words from the image in Finder or
+use its **Spotlight comment** search criterion. Verify an individual image with:
 
 ```sh
-just run metadata-check /path/to/screenshot.png
+nix develop -c just run metadata-check "/path/to/screenshot.png"
 ```
 
-Comments are macOS extended attributes, not embedded XMP/EXIF. Their preservation
-across cloud providers, exports, or other filesystems depends on those systems.
-Spotlight must be enabled for the folder and the image must be locally available.
-Comments are bounded to 60 KiB, with generated text truncated at 32 KiB and a warning;
-the full OCR result remains in the cache when successfully cached. Existing comments
-that would exceed the limit are left intact. The private `com.screenshot-mess.search-comment-v1`
-attribute records the tool's contribution for updates. Finder's Get Info comment
-display may differ from the indexed attribute; `metadata-check` verifies search.
+This checks both the current indexed comment and whether Spotlight returns the
+file. If it is not confirmed, allow indexing to finish and retry. Rerunning
+`metadata` also requests indexing, even when comments are unchanged. Spotlight
+must be enabled for the location; temporary or excluded folders may not be indexed.
+
+### Cache and local data
+
+| Location | Contents | Purpose |
+| --- | --- | --- |
+| `~/Library/Caches/screenshot-mess/analysis.sqlite3` | OCR text and usable model results | Avoid repeated analysis; disposable |
+| `<image-folder>/.screenshot-mess/<run-id>/` | Original names, file identities/hashes, rename intents | Recovery and undo; keep these records |
+| Image extended attributes | Search comment and the tool's contribution marker | Spotlight search and safe comment updates |
+
+The SQLite cache contains no image copies or API keys. It is local to your Mac,
+outside cloud-synced image folders. Keys account for image content, OCR settings
+and OS version, model/endpoint, prompt, and inference settings. Renaming does not
+invalidate cached results. Failed OCR and unusable titles are retried, and cache
+errors fall back to normal analysis.
+
+Use `--refresh-cache` to recompute results, especially after replacing model weights
+under the same ID. Use `--no-cache` to disable cache reads and writes. An alternative
+`--cache-directory` should be on local storage, not a network or cloud-synced folder.
+The cache contains screenshot text and has no automatic expiry; it can be removed
+while the tool is stopped. Keep the separate rename records if you need undo.
+
+### Recovery and undo
+
+Use the exact run-directory path printed by the organizer:
+
+```sh
+nix develop -c just run resume "/path/to/screenshots/.screenshot-mess/RUN-ID"
+nix develop -c just run undo "/path/to/screenshots/.screenshot-mess/RUN-ID"
+```
+
+`resume` reconciles recorded renames without rerunning inference. Run the normal
+organizer afterward to process remaining unmarked images. `undo` restores original
+filenames; it retains search comments and the cache. Repeated recovery/undo is safe,
+and resuming a partially completed undo continues undoing.
+
+Renames are atomic, exclusive, and on the same filesystem. Source identity and
+hash are checked, intent is synced before renaming, and the destination is checked
+afterward. The tool does not copy-and-delete screenshots or create image backups.
+Changed files or occupied names cause a conflict instead of an overwrite. Inspect
+the files and run record when a conflict occurs. One organizer or metadata run
+can operate on a folder at a time.
+
+## Command reference
+
+All examples use `nix develop -c just run`. Inside an interactive `nix develop`
+shell, shorten that prefix to `just run`. Add `--help` after any command for its
+complete options.
+
+| Command | Behavior |
+| --- | --- |
+| `DIRECTORY` or `organize DIRECTORY` | Analyze, cache, write search comments, and immediately rename |
+| `plan DIRECTORY` | Read-only JSON filename preview; no cache or metadata writes |
+| `scan DIRECTORY` | Read-only JSON inventory with skip reasons |
+| `ocr IMAGE` | Print Apple OCR text; no renaming or metadata writes |
+| `metadata DIRECTORY` | Analyze/cache and write comments, including marked files; no renames |
+| `metadata-check IMAGE` | Verify current metadata in Spotlight and an actual search result |
+| `resume RUN-DIRECTORY` | Reconcile recorded operations after an interruption |
+| `undo RUN-DIRECTORY` | Restore original filenames without overwriting |
+| `doctor` | Check Apple Vision availability and list supported OCR languages |
+
+Common organizer, preview, and metadata options:
+
+| Option | Effect |
+| --- | --- |
+| `--model ID` | Use local image + OCR inference instead of OCR-only titles |
+| `--omlx-url URL` | API base URL; default `http://127.0.0.1:8000/v1` |
+| `--api-key-file PATH` | Read authentication from a file; alternatively set `SCREENSHOT_MESS_OMLX_API_KEY` |
+| `--timeout SECONDS` | Per-model-request limit; default `120`, including model loading |
+| `--language CODE` | Select OCR language; repeat for multiple languages |
+| `--time-zone ZONE` | Interpret/format capture time; default system time zone |
+| `--include-renamed` | Reprocess marked files in organize/plan/scan; metadata already includes them |
+| `--quiet` | Hide progress messages |
+
+Only numeric loopback HTTP inference endpoints are accepted; redirects and proxies
+are disabled. Each model request receives a JPEG preview up to 1536 pixels on its
+longest edge and up to 12,000 OCR characters. The prompt prioritizes the main visual
+content and uses OCR as supporting evidence. Model output supplies a title, never
+a path or capture timestamp.
+
+Standalone OCR supports JSON and confidence filtering:
+
+```sh
+nix develop -c just run ocr "/path/to/screenshot.png" \
+  --language de-DE --language en-US --minimum-confidence 0.5 --json
+```
+
+Without explicit languages, OCR uses automatic language detection. Blank images
+successfully produce empty text.
+
+## Development
+
+### Setup and checks
+
+From the checkout, enter the pinned development environment:
+
+```sh
+nix develop
+just doctor
+just check
+```
+
+`just doctor` checks the host toolchain and ExifTool; `just run doctor` checks the
+application's Apple Vision support. No running oMLX server is needed for the test
+suite. Tests use generated images and injected model responses, never personal
+screenshots.
+
+| Command | Purpose |
+| --- | --- |
+| `just build` | Build with compiler warnings treated as errors |
+| `just run --help` | Build/run the CLI during development |
+| `just fmt` | Format Swift and Nix sources |
+| `just lint` | Check formatting, SwiftLint, Statix, deadnix, and ShellCheck |
+| `just test` | Swift tests with coverage and compiler warnings as errors |
+| `just smoke` | Build and exercise CLI help, diagnostics, and error paths |
+| `just check` | Toolchain checks, lint, tests, build, and CLI smoke checks |
+| `just resolve` | Intentionally update Swift dependency resolution |
+| `nix flake check` | Nix-only formatting/lint checks; does not run Swift tests |
+
+Run `just fmt` and `just check` before committing changes. Keep `Package.resolved`
+and `flake.lock` tracked. Normal builds enforce the resolved Swift dependencies.
+
+Nix pins `just`, SwiftLint, modern `nixfmt`, Statix, deadnix, ShellCheck, treefmt,
+and ExifTool. The wrapper in `scripts/apple-toolchain` selects Apple's Swift/SDK,
+formatter, and SourceKit. Swift 6 language mode enables strict concurrency.
+The host toolchain is not pinned by Nix, so the application build is not hermetic.
+
+### Project layout
+
+| Path | Responsibility |
+| --- | --- |
+| `Sources/ScreenshotCore/` | Data types, timestamp rules, safe naming, collision planning |
+| `Sources/ScreenshotInfrastructure/` | Discovery, Apple OCR, oMLX, SQLite, metadata, safe rename/recovery |
+| `Sources/ScreenshotCLI/` | Argument parsing, progress, and command workflows |
+| `Tests/` | Core, infrastructure, concurrency, and filesystem failure tests |
+| `scripts/` | Apple toolchain wrapper and CLI smoke checks |
+| `flake.nix`, `treefmt.nix`, `justfile` | Development dependencies and repeatable commands |
+| `docs/` | Detailed development guidance and architecture |
+
+Keep filesystem/model adapters out of the core policy layer. When changing naming
+or metadata, test unchanged image bytes, collision handling, and recovery behavior.
+When changing analysis settings, update cache identity as needed. Keep credentials
+and personal screenshot fixtures out of source control.
+
+Real Spotlight indexing and real oMLX inference are separate integration checks.
+Use synthetic fixtures in an indexed folder; sandboxed Spotlight queries and
+temporary directories may not reflect normal Finder behavior. Do not change
+system indexing settings to make tests pass.
+
+`nix build .#runtime-tools` currently packages ExifTool only, not the application.
+SQLite and Apple frameworks come from macOS; oMLX remains an optional external
+service. See [development details](docs/development.md) for toolchain troubleshooting
+and test strategy, and [architecture](docs/architecture.md) for persistence and
+safety design.
+
+## Limitations
+
+- Top-level PNG/JPEG files only; no recursive scan, folder watching, or GUI yet.
+- The selected directory may be a symlink, including Documents linked to OneDrive.
+  Individual symlinked images, hidden files, corrupt images, files over 100 MiB,
+  and files modified within the last two seconds are skipped with a reason.
+- Timestamp parsing supports 24-hour English macOS screenshot names, duplicate
+  suffixes such as `(2)`, and Screenshot-Mess names. Other formats use filesystem
+  timestamps. Embedded capture dates are not read yet.
+- Search comments are macOS extended attributes, not embedded XMP/EXIF. Cloud
+  providers and exports may not preserve them. Files must be locally available,
+  and Spotlight must index their location. Finder's Get Info comment display can
+  differ from the indexed attribute; use `metadata-check` to verify search.
+- Generated search text is truncated at 32 KiB with a warning; combined comment
+  storage is bounded to 60 KiB. Oversized existing comments are left intact.
+  Full OCR remains in the cache when successfully cached.
+- Generated names can be inaccurate. External editors and cloud clients do not
+  participate in the tool's directory lock; detected changes stop unsafe renames.
+  Rename journals support recovery, but are not copies of image content.
+- Embedded metadata editing and standalone release packaging remain future work.
