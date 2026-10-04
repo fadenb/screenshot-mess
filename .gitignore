@@ -25,6 +25,8 @@ xcuserdata/
 # Generated reports and disposable local test data.
 /coverage/
 /test-results/
+*.profraw
+*.profdata
 /.local/
 # Committed synthetic fixtures belong in Tests/Fixtures/.
 
