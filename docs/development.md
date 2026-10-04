@@ -88,7 +88,7 @@ Inference tests inject a transport to check request content/authentication, loca
 endpoint validation, invalid/truncated output, source revalidation, and timestamp
 fallback. They require no model server. Pipeline tests synchronize OCR and a fake
 model to prove overlap and immediate per-image application before the next model
-request. Rename tests cover archive retention, identity, repeatable undo/recovery,
+request. Rename tests cover absence of image backups, identity, repeatable undo/recovery,
 interruptions before/after rename, journal write failure, changed sources, locks,
 and destinations created in the final syscall window. CLI checks must use generated
 fixtures and isolated fake servers, never a user's screenshot folder.

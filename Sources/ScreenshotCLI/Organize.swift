@@ -6,7 +6,7 @@ import ScreenshotInfrastructure
 struct Organize: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     abstract:
-      "Generate titles and immediately rename screenshots, with originals and an undo record.")
+      "Generate titles and immediately rename screenshots with an undo record.")
 
   @OptionGroup var options: DirectoryOptions
   @OptionGroup var naming: NamingOptions
@@ -16,7 +16,7 @@ struct Organize: AsyncParsableCommand {
     defer { progress.stop() }
     let enricher = try naming.enricher()
     let session = try RenameSession(directory: URL(fileURLWithPath: options.directory))
-    progress.update("Run record and originals: \(session.runDirectory.path)")
+    progress.update("Run record: \(session.runDirectory.path)")
     progress.update("Scanning \(options.directory)")
     let inventory = try options.inventory()
     progress.update(
@@ -35,7 +35,7 @@ struct Organize: AsyncParsableCommand {
             }
             guard proposal.needsRename else { return }
             progress.update(
-              "Preserving original and renaming: \(proposal.source.name) → \(proposal.destinationName)"
+              "Renaming: \(proposal.source.name) → \(proposal.destinationName)"
             )
             try session.apply(proposal)
             renamed += 1
@@ -75,6 +75,6 @@ struct Undo: ParsableCommand {
   func run() throws {
     let session = try RenameSession.open(runDirectory: URL(fileURLWithPath: runDirectory))
     let count = try session.recover(undo: true) { print($0) }
-    print("Restored \(count) recorded operations. Originals and run records retained.")
+    print("Restored \(count) recorded operations. Run records retained.")
   }
 }

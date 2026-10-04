@@ -13,7 +13,7 @@ private func renameFixture(_ root: URL) throws -> RenameProposal {
       .proposals.first)
 }
 
-@Test func renameArchivesPreservesIdentityAndUndoIsRepeatable() throws {
+@Test func renameWithoutBackupPreservesIdentityAndUndoIsRepeatable() throws {
   try withFixtureFolder { root in
     let proposal = try renameFixture(root)
     #expect(proposal.destinationName == "2026-10-04_18-30-00_project-notes_SM-renamed.png")
@@ -36,13 +36,9 @@ private func renameFixture(_ root: URL) throws -> RenameProposal {
     #expect(
       !FileManager.default.fileExists(
         atPath: root.appendingPathComponent(proposal.destinationName).path))
-    let archives = try FileManager.default.contentsOfDirectory(
-      atPath: run.appendingPathComponent("archives").path)
-    let id = try #require(archives.first.flatMap(UUID.init(uuidString:)))
-    #expect(
-      try VerifiedArchive().verify(
-        entryID: id, archiveDirectory: run.appendingPathComponent("archives")
-      ).image == proposal.source)
+    #expect(!FileManager.default.fileExists(atPath: run.appendingPathComponent("archives").path))
+    let records = try FileManager.default.contentsOfDirectory(atPath: run.path)
+    #expect(Set(records) == ["run.json", "operations", "undo.json"])
   }
 }
 
@@ -58,7 +54,7 @@ private func renameFixture(_ root: URL) throws -> RenameProposal {
     let different = RenameProposal(
       source: proposal.source, destinationName: "2026-10-04_18-30-00_different_SM-renamed.png")
     try Data("changed".utf8).write(to: root.appendingPathComponent(proposal.source.name))
-    #expect(throws: ArchiveError.self) { try session.apply(different) }
+    #expect(throws: RenameError.self) { try session.apply(different) }
     #expect(throws: RenameError.self) {
       try session.apply(RenameProposal(source: proposal.source, destinationName: "../outside.png"))
     }
@@ -66,6 +62,31 @@ private func renameFixture(_ root: URL) throws -> RenameProposal {
 }
 
 private enum Interrupted: Error { case simulated }
+
+@Test func legacyRunRecoversWithoutRequiringAnArchive() throws {
+  try withFixtureFolder { root in
+    let proposal = try renameFixture(root)
+    var session: RenameSession? = try RenameSession(directory: root)
+    let run = try #require(session?.runDirectory)
+    try session?.apply(proposal)
+    session = nil
+    let operations = run.appendingPathComponent("operations")
+    let name = try #require(FileManager.default.contentsOfDirectory(atPath: operations.path).first)
+    let record = operations.appendingPathComponent(name)
+    var json = try #require(
+      JSONSerialization.jsonObject(with: Data(contentsOf: record)) as? [String: Any])
+    json["schemaVersion"] = 1
+    json["archiveID"] = json.removeValue(forKey: "id")
+    try JSONSerialization.data(withJSONObject: json).write(to: record)
+    let reopened = try RenameSession.open(runDirectory: run)
+    #expect(try reopened.recover() == 1)
+    #expect(try reopened.recover(undo: true) == 1)
+    #expect(
+      FileManager.default.fileExists(atPath: root.appendingPathComponent(proposal.source.name).path)
+    )
+    #expect(!FileManager.default.fileExists(atPath: run.appendingPathComponent("archives").path))
+  }
+}
 
 @Test(arguments: [false, true])
 func interruptedRenameReconcilesBeforeOrAfterMutation(afterRename: Bool) throws {
@@ -162,7 +183,7 @@ func interruptedRenameReconcilesBeforeOrAfterMutation(afterRename: Bool) throws 
   }
 }
 
-@Test func undoRefusesChangedImageAndKeepsArchivedOriginal() throws {
+@Test func undoRefusesChangedImageWithoutAlteringIt() throws {
   try withFixtureFolder { root in
     let proposal = try renameFixture(root)
     let session = try RenameSession(directory: root)
@@ -174,10 +195,5 @@ func interruptedRenameReconcilesBeforeOrAfterMutation(afterRename: Bool) throws 
     #expect(
       !FileManager.default.fileExists(
         atPath: root.appendingPathComponent(proposal.source.name).path))
-    let archive = session.runDirectory.appendingPathComponent("archives")
-    let entries = try FileManager.default.contentsOfDirectory(atPath: archive.path)
-    let id = try #require(entries.first.flatMap(UUID.init(uuidString:)))
-    #expect(
-      try VerifiedArchive().verify(entryID: id, archiveDirectory: archive).image == proposal.source)
   }
 }

@@ -17,7 +17,7 @@ public enum RenameError: Error, LocalizedError {
   }
 }
 
-/// Durable per-image intent plus independent archives. Never removes a file or overwrites a name.
+/// Durable per-image rename intent. Never removes a file or overwrites a name.
 public final class RenameSession {
   struct Manifest: Codable {
     let schemaVersion: Int
@@ -28,11 +28,12 @@ public final class RenameSession {
 
   struct Operation: Codable {
     let schemaVersion: Int
-    let archiveID: UUID
+    let id: UUID?
+    let archiveID: UUID?  // Read compatibility with version 1 run records.
     let proposal: RenameProposal
   }
 
-  enum Checkpoint { case archived, prepared, willRename, renamed, synced }
+  enum Checkpoint { case prepared, willRename, renamed, synced }
 
   public let runDirectory: URL
   private let directory: URL
@@ -102,8 +103,6 @@ public final class RenameSession {
       }
       let operations = try Self.subdirectory("operations", parent: run)
       opened.append(operations)
-      let archives = try Self.subdirectory("archives", parent: run)
-      close(archives)
       try io.flush(run)
       try io.flush(meta)
       try io.flush(root)
@@ -136,11 +135,8 @@ public final class RenameSession {
       throw RenameError.conflict(proposal.destinationName)
     }
     let id = UUID()
-    _ = try VerifiedArchive().preserve(
-      proposal.source, sourceDirectory: directory,
-      archiveDirectory: runDirectory.appendingPathComponent("archives"), entryID: id)
-    try checkpoint(.archived)
-    let operation = Operation(schemaVersion: 1, archiveID: id, proposal: proposal)
+    try verify(proposal.source.name, identity: proposal.source.identity)
+    let operation = Operation(schemaVersion: 2, id: id, archiveID: nil, proposal: proposal)
     try Self.write(operation, name: id.uuidString + ".json", parent: operations, io: io)
     try checkpoint(.prepared)
     try reconcile(operation, undo: false)
@@ -166,7 +162,10 @@ public final class RenameSession {
         throw RenameError.invalidJournal
       }
       let operation: Operation = try Self.read(name, parent: operations)
-      guard operation.schemaVersion == 1, operation.archiveID == id else {
+      let validID =
+        (operation.schemaVersion == 2 && operation.id == id && operation.archiveID == nil)
+        || (operation.schemaVersion == 1 && operation.archiveID == id && operation.id == nil)
+      guard validID else {
         throw RenameError.invalidJournal
       }
       try reconcile(operation, undo: reversing)
@@ -182,12 +181,6 @@ public final class RenameSession {
     let proposal = operation.proposal
     try Self.validate(proposal)
     try validateDirectory()
-    let receipt = try VerifiedArchive().verify(
-      entryID: operation.archiveID,
-      archiveDirectory: runDirectory.appendingPathComponent("archives"))
-    guard receipt.image == proposal.source, receipt.sourceDirectory == directory.path else {
-      throw RenameError.invalidJournal
-    }
     let from = undo ? proposal.destinationName : proposal.source.name
     let to = undo ? proposal.source.name : proposal.destinationName
     let fromExists = try exists(from, parent: root)

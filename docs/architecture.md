@@ -55,6 +55,9 @@ mutation, folder watcher, or hidden background process exists yet.
 
 ## Original-byte archives
 
+This standalone library is reserved for future image-content edits. Normal
+rename, recovery, and undo do not create or require image archives.
+
 `VerifiedArchive` is a copy-only infrastructure adapter. Its caller supplies an
 existing source directory, archive directory, and scanned image record. It opens
 directories and files with no-follow descriptors, revalidates the source identity
@@ -95,8 +98,8 @@ request. Marked `_SM-renamed` filenames are skipped by default on later runs.
 Failed titles leave original names unchanged and can be retried.
 
 Each run lives under `.screenshot-mess/<UUID>`. Its manifest pins the canonical
-source directory and filesystem identity. Every operation has a fresh UUID,
-verified original-byte archive, and an exclusively created JSON intent with the
+source directory and filesystem identity. Every operation has a fresh UUID
+and an exclusively created JSON intent with the
 source identity/hash and destination name. Intent is fully synced before
 `renameatx_np(..., RENAME_EXCL)`. This uses Apple's
 [exclusive rename capability](https://developer.apple.com/documentation/foundation/urlresourcevalues/volumesupportsexclusiverenaming).
@@ -105,7 +108,10 @@ verified afterward. Directory changes and the target are synced before success.
 
 Recovery derives completion from which name holds the recorded identity/hash.
 Exactly one of source and destination must exist; both or neither are conflicts.
-Archives are reverified before recovery. Undo records its intent durably first,
+The existing image is verified directly without a backup copy. Version 2 operation
+records use an `id`; version 1 records with `archiveID` remain readable, without
+requiring their archives. Existing archives are left untouched.
+Undo records its intent durably first,
 so a later resume continues undo. No automatic rollback or deletion occurs when
 a run stops. Partial or malformed intent records fail closed. Tests simulate
 interruptions and I/O errors; this is not hardware power-loss testing.
@@ -113,8 +119,8 @@ interruptions and I/O errors; this is not hardware power-loss testing.
 The advisory lock coordinates this tool, not OneDrive or external editors.
 macOS does not offer a compare-inode-and-rename primitive: a concurrent source
 replacement in the final syscall window is detected by post-rename verification.
-The archived original remains retained, and the tool stops for manual inspection.
-Archives preserve bytes; exclusive rename retains inode metadata in place.
+The tool stops for manual inspection. Exclusive rename retains image bytes and
+inode metadata in place; no duplicate image is created.
 
 ## File-safety contract
 

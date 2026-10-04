@@ -10,8 +10,8 @@ through an existing oMLX service is optional.
 
 ## Current status
 
-The default command organizes screenshots: extract text, generate a title, archive
-the original, and immediately rename each successful image. `plan` is a read-only
+The default command organizes screenshots: extract text, generate a title, and
+immediately rename each successful image without copying it. `plan` is a read-only
 preview for debugging. Metadata writing and Finder search are still pending.
 
 ## Getting started
@@ -111,14 +111,15 @@ responses, or uncertain subjects use timestamp fallback and appear in the plan's
 `warnings` array. Apple OCR failures still allow image-only inference.
 
 To preview without renaming, insert `plan` before the directory. Generated titles
-can be inaccurate; the original name and bytes are retained for recovery.
+can be inaccurate; the original name is recorded for undo.
 
-## Originals, recovery, and undo
+## Recovery and undo
 
 Each organize run prints a directory under `.screenshot-mess/<run-id>` inside the
-selected folder. It contains verified original-byte archives and a durable record
-for each rename. Keep this directory: it is used for recovery and undo. The
-archive uses additional disk space and is on the same volume as the screenshots.
+selected folder. It contains small, durable records for each rename, including
+the original filename and file identity/hash. Keep this directory for recovery
+and undo. Renaming does not create duplicate image backups. Backups from older
+runs are left untouched; their run records still support recovery and undo.
 
 ```sh
 just run resume /path/to/screenshots/.screenshot-mess/RUN-ID
@@ -131,9 +132,8 @@ overwriting files; repeated undo/resume is safe. A partial undo is resumed as an
 undo, never silently reapplied. Ambiguous or changed files stop with a conflict.
 
 Renames are atomic and exclusive on the same filesystem. The tool verifies the
-source identity/hash, archives the bytes, and syncs the operation record before
+source identity/hash and syncs the operation record before
 renaming; then it verifies and syncs the destination. No copy-and-delete fallback
 is used. One organizer can operate on a folder at a time. Unsupported durability
 or exclusive-rename operations fail with files retained. Existing filesystem
-metadata stays on the same inode; archive copies currently preserve image bytes,
-not filesystem ACLs or extended attributes. No embedded metadata is edited.
+metadata and image bytes stay on the same inode. No embedded metadata is edited.
