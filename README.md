@@ -32,55 +32,104 @@ later runs, and unsuccessful titles leave the original filename for retry.
 
 ### Requirements
 
-- Apple Silicon Mac running macOS 15 or newer.
-- Apple Command Line Tools or Xcode providing Swift 6+ and a macOS 15+ SDK.
-  Install Command Line Tools with `xcode-select --install` if needed.
-- Nix with flakes enabled.
-- Optional: a running oMLX service with a vision-capable model already installed.
+- **Supported host:** Apple Silicon Mac running macOS 15 or newer. The supplied
+  Nix environment targets `aarch64-darwin` only; Linux and Windows are unsupported.
+- **Building from this checkout:** Apple Command Line Tools or Xcode providing
+  Swift 6+ and a macOS 15+ SDK, plus Nix with flakes enabled for the documented
+  `nix develop -c just …` commands. Install Command Line Tools with
+  `xcode-select --install` if needed. The checkout must be writable for build output.
+- **OCR runtime:** Apple Vision, ImageIO, and the system SQLite library, all
+  supplied by macOS. No separate OCR engine, Python environment, database server,
+  or model download is required for OCR-only naming.
+- **Optional visual titles:** a separately installed and running oMLX service on
+  the same Mac, with a vision-capable model available. See the service requirements
+  below; a text-only model is insufficient.
+- **Files and storage:** locally available, readable images and permission to
+  write to the target folder for renames and `.screenshot-mess` recovery records.
+  Storage must support file locking, exclusive atomic renames, and full-sync
+  writes. Search comments additionally require writable extended attributes.
+  Allow the terminal or app launching the CLI access to the chosen folder if
+  macOS requests it.
+- **Search:** Spotlight must be enabled for the image location. The CLI uses
+  macOS's `/usr/bin/mdimport` and `/usr/bin/mdfind`; excluded locations will not
+  become searchable merely by writing comments. OCR and renaming do not require
+  Spotlight indexing.
 
 For now, run the tool from this repository's checkout. A standalone application
 package is not available yet. Nix supplies the project's auxiliary tools; Apple
 Swift and the SDK remain host prerequisites. No system Nix configuration changes
-are needed. The first run may download build dependencies and compile the CLI.
+are needed. The first run may download build dependencies and compile the CLI;
+OCR-only analysis itself needs no network service. The default cache also needs
+writable space under `~/Library/Caches`, or use `--cache-directory` / `--no-cache`.
+
+Nix and `just` support the build/run workflow, rather than the compiled CLI's
+runtime. ExifTool is included in the Nix environment and checked by `just doctor`,
+but the current CLI does **not** invoke it: search metadata uses native macOS
+extended attributes. No separate ExifTool installation is needed for the commands
+below.
+
+#### Optional oMLX service
+
+Screenshot-Mess expects the service to be ready before using `--model`:
+
+- The default API base URL is `http://127.0.0.1:8000/v1`. Set `--omlx-url` for a
+  different local port or API base path; the CLI appends `/chat/completions`.
+  Only numeric loopback HTTP addresses (`127.0.0.1` or `[::1]`) are accepted.
+  `localhost`, remote hosts, and HTTPS URLs are rejected; proxies and redirects
+  are disabled.
+- Supply the exact installed model ID with `--model`. The service must accept
+  non-streaming chat completions containing text and a base64 JPEG `image_url`,
+  including `chat_template_kwargs: {"enable_thinking": false}`. The model must
+  follow the prompt to return a JSON title in the completion's text content.
+- If authentication is enabled, pass a readable `--api-key-file` or set
+  `SCREENSHOT_MESS_OMLX_API_KEY`. The file takes precedence; the CLI sends the key
+  as a Bearer token. Omit both for a service without authentication.
+- Provision disk space and available memory for your chosen model. This repository
+  specifies no fixed model size or RAM minimum; the model in the examples is not
+  mandatory. Model loading and generation must finish within `--timeout`
+  (120 seconds by default); increase it for slower cold starts.
+
+The CLI and Nix shell do not install oMLX, download weights, start the server, or
+configure authentication. Omitting `--model` avoids the service entirely.
 
 ### Quick start
 
-From the repository directory, check the development toolchain and Apple OCR:
+**Organize the current user's Documents folder with oMLX:** after completing the
+requirements above and starting oMLX, copy and paste this from the repository
+directory. It immediately renames eligible screenshots and adds searchable metadata.
+
+```sh
+nix develop -c just run "$HOME/Documents" \
+  --model unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit \
+  --api-key-file "$HOME/.config/opencode/omlx-api-key"
+```
+
+`$HOME` automatically selects the current user's home directory, and capture times
+use the system time zone. Replace the model ID and key-file path if your service's
+configuration differs. Use the
+exact model ID exposed by oMLX's `/v1/models` endpoint. Screenshot-Mess does not
+install models, start oMLX, or change its configuration.
+
+**Without a model server, use Apple OCR alone:**
+
+```sh
+nix develop -c just run "$HOME/Documents"
+```
+
+This also renames files immediately, using a short readable line from each
+screenshot as its title.
+
+To check the development toolchain and Apple OCR:
 
 ```sh
 nix develop -c just doctor
 nix develop -c just run doctor
 ```
 
-Choose one naming mode below. Both commands rename files immediately; oMLX gives
-visual descriptions, while OCR-only mode needs no model server.
-
-**Organize Documents using Apple OCR alone:**
-
-```sh
-nix develop -c just run "$HOME/Documents" --time-zone Europe/Berlin
-```
-
-This immediately renames files and adds searchable metadata. OCR-only naming uses
-a short readable line from the screenshot. For descriptive titles informed by
-the image's visual content, use your running oMLX service:
-
-```sh
-nix develop -c just run "$HOME/Documents" \
-  --time-zone Europe/Berlin \
-  --model unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit \
-  --api-key-file "$HOME/.config/opencode/omlx-api-key"
-```
-
-Replace the model ID and key-file path with your service's configuration. Use the
-exact model ID exposed by oMLX's `/v1/models` endpoint. Screenshot-Mess does not
-install models, start oMLX, or change its configuration.
-
 To preview first, insert `plan` before the directory, keeping the same options:
 
 ```sh
 nix develop -c just run plan "$HOME/Documents" \
-  --time-zone Europe/Berlin \
   --model unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit \
   --api-key-file "$HOME/.config/opencode/omlx-api-key"
 ```
