@@ -196,8 +196,10 @@ overlapped with one detached OCR preparation task for the next image. There is
 no unbounded task queue and at most two prepared images. Per-image progress is
 thread-safe and includes the title and full timestamped destination. Requests run
 with thinking disabled in the request and a 128-token output budget. A complete
-JSON title is required; truncated, malformed, multiline, or path-like output is
-rejected. All accepted titles still pass through `NamingPolicy`.
+JSON title is required, optionally inside a single Markdown code block; truncated,
+malformed, multiline, or path-like output is rejected. Slashes between words are
+allowed. All accepted titles still pass through `NamingPolicy`. Rejection warnings
+name the failed check; `--show-model-output` adds a bounded excerpt of the output.
 
 Failures are recorded as per-image `warnings` alongside timestamp fallback
 proposals. Errors do not echo response bodies, OCR content, or keys. A failed

@@ -16,8 +16,19 @@ private func completion(_ content: String, finish: String = "stop") throws -> Da
     try OMLXEnricher.title(from: completion(#"{"title":"Nix development tools"}"#))
       == "Nix development tools")
   #expect(try OMLXEnricher.title(from: completion(#"{"title":null}"#)) == nil)
+  #expect(
+    try OMLXEnricher.title(from: completion("```json\n{\"title\": \"Rack layout\"}\n```"))
+      == "Rack layout")
+  #expect(
+    try OMLXEnricher.title(from: completion("```\n{\"title\": \"Rack layout\"}\n```"))
+      == "Rack layout")
+  #expect(
+    try OMLXEnricher.title(from: completion(#"{"title":"IT/OT integration"}"#))
+      == "IT/OT integration")
   for content in [
-    "not JSON", #"{"title":"../../secret"}"#, #"{"title":""}"#,
+    "not JSON", #"{"title":"../../secret"}"#, #"{"title":"/etc/passwd"}"#,
+    #"{"title":"~/notes"}"#, #"{"title":""}"#,
+    "```json\n{\"title\":\"A\"}\n``` trailing", "Here: ```json\n{\"title\":\"A\"}\n```",
     #"{"title":"123"}"#, #"{"title":"line\nbreak"}"#,
     "<think>reasoning</think>{\"title\":\"Title\"}",
   ] {
@@ -26,6 +37,29 @@ private func completion(_ content: String, finish: String = "stop") throws -> Da
   #expect(throws: InferenceError.self) {
     try OMLXEnricher.title(from: completion(#"{"title":"Valid title"}"#, finish: "length"))
   }
+}
+
+@Test func rejectionsNameTheFailedCheckAndOnlyEchoOutputOnRequest() throws {
+  func reason(_ data: Data, showOutput: Bool = false) -> String {
+    do {
+      _ = try OMLXEnricher.title(from: data, showOutput: showOutput)
+      return "accepted"
+    } catch {
+      return error.localizedDescription
+    }
+  }
+  let prose = "Title: Deploy settings"
+  #expect(reason(try completion(prose)).contains("not exactly a JSON"))
+  #expect(!reason(try completion(prose)).contains("Deploy settings"))
+  #expect(
+    reason(try completion(prose), showOutput: true)
+      .contains(#"model output: "Title: Deploy settings""#))
+  #expect(
+    reason(try completion(#"{"title":"Valid"}"#, finish: "length")).contains("128-token limit"))
+  #expect(reason(try completion(#"{"title":"../up"}"#)).contains("looked like a path"))
+  #expect(reason(try completion("  ")).contains("content was empty"))
+  #expect(reason(Data("oops".utf8), showOutput: true).contains(#"model output: "oops""#))
+  #expect(OMLXEnricher.excerpt(String(repeating: "a", count: 400)).hasSuffix("…\""))
 }
 
 @Test func inferenceConfigurationStaysLocal() throws {

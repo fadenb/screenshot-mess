@@ -115,7 +115,11 @@ public struct EnrichedPlanner: Sendable {
         let reason =
           (error as? InferenceError)?.localizedDescription
           ?? (error is ArchiveError
-            ? "Source changed or could not be read." : "Local inference unavailable or timed out.")
+            ? "Source changed or could not be read."
+            : (error as? URLError).map {
+              "Local inference request failed: \($0.localizedDescription)"
+            }
+              ?? "Local inference unavailable or timed out.")
         warnings.append(
           SkippedFile(
             name: image.name,

@@ -6,6 +6,9 @@ public enum InferenceError: Error, LocalizedError {
   case invalidConfiguration
   case http(Int)
   case invalidResponse
+  /// The completion arrived but failed a specific check. Detail may include model output
+  /// only when the user opted in with `showOutput`.
+  case rejected(String)
   case invalidImage
 
   public var errorDescription: String? {
@@ -13,6 +16,7 @@ public enum InferenceError: Error, LocalizedError {
     case .invalidConfiguration: "Use a loopback HTTP endpoint, a model ID, and a positive timeout."
     case .http(let status): "oMLX returned HTTP \(status). Check the model ID and API key."
     case .invalidResponse: "oMLX did not return a complete, usable title."
+    case .rejected(let detail): "oMLX did not return a complete, usable title: \(detail)."
     case .invalidImage: "Cannot prepare the image for local inference."
     }
   }
@@ -34,13 +38,16 @@ public struct OMLXEnricher: ScreenshotEnricher {
   private let model: String
   private let apiKey: String?
   private let timeout: TimeInterval
+  private let showOutput: Bool
   private let transport: @Sendable (URLRequest) async throws -> (Data, Int)
 
   public init(
     baseURL: String = "http://127.0.0.1:8000/v1", model: String,
-    apiKey: String? = nil, timeout: TimeInterval = 120
+    apiKey: String? = nil, timeout: TimeInterval = 120, showOutput: Bool = false
   ) throws {
-    try self.init(baseURL: baseURL, model: model, apiKey: apiKey, timeout: timeout) { request in
+    try self.init(
+      baseURL: baseURL, model: model, apiKey: apiKey, timeout: timeout, showOutput: showOutput
+    ) { request in
       let configuration = URLSessionConfiguration.ephemeral
       configuration.connectionProxyDictionary = [:]
       configuration.httpShouldSetCookies = false
@@ -64,7 +71,7 @@ public struct OMLXEnricher: ScreenshotEnricher {
 
   init(
     baseURL: String = "http://127.0.0.1:8000/v1", model: String,
-    apiKey: String? = nil, timeout: TimeInterval = 120,
+    apiKey: String? = nil, timeout: TimeInterval = 120, showOutput: Bool = false,
     transport: @escaping @Sendable (URLRequest) async throws -> (Data, Int)
   ) throws {
     guard let url = URL(string: baseURL), url.scheme == "http",
@@ -78,6 +85,7 @@ public struct OMLXEnricher: ScreenshotEnricher {
     self.model = model
     self.apiKey = apiKey
     self.timeout = timeout
+    self.showOutput = showOutput
     self.transport = transport
   }
 
@@ -131,11 +139,13 @@ public struct OMLXEnricher: ScreenshotEnricher {
     request.httpBody = try JSONSerialization.data(withJSONObject: body)
     let (data, status) = try await transport(request)
     guard status == 200 else { throw InferenceError.http(status) }
-    let title = try Self.title(from: data)
+    let title = try Self.title(from: data, showOutput: showOutput)
     return Enrichment(title: title, description: nil, keywords: [], provider: "omlx/" + model)
   }
 
-  static func title(from data: Data) throws -> String? {
+  /// Each rejection names the failed check. Model output is echoed only with `showOutput`,
+  /// because it can repeat OCR text from the screenshot.
+  static func title(from data: Data, showOutput: Bool = false) throws -> String? {
     struct Completion: Decodable {
       struct Choice: Decodable {
         struct Message: Decodable { let content: String? }
@@ -149,20 +159,85 @@ public struct OMLXEnricher: ScreenshotEnricher {
       let choices: [Choice]
     }
     struct Title: Decodable { let title: String? }
-    guard data.count <= 64 * 1024,
-      let completion = try? JSONDecoder().decode(Completion.self, from: data),
-      let choice = completion.choices.first, choice.finishReason == "stop",
-      let content = choice.message.content,
-      let result = try? JSONDecoder().decode(Title.self, from: Data(content.utf8))
-    else { throw InferenceError.invalidResponse }
+    func reject(_ reason: String, output: String?) -> InferenceError {
+      guard showOutput, let output else { return .rejected(reason) }
+      return .rejected(reason + "; model output: " + excerpt(output))
+    }
+    guard data.count <= 64 * 1024 else { throw InferenceError.rejected("response exceeded 64 KiB") }
+    guard let completion = try? JSONDecoder().decode(Completion.self, from: data) else {
+      throw reject(
+        "response was not an OpenAI-style chat completion",
+        output: String(decoding: data, as: UTF8.self))
+    }
+    guard let choice = completion.choices.first else {
+      throw InferenceError.rejected("completion contained no choices")
+    }
+    let content = choice.message.content
+    guard choice.finishReason == "stop" else {
+      let reason = choice.finishReason.map { "finish_reason \"\($0)\"" } ?? "no finish_reason"
+      throw reject(
+        "generation ended with \(reason) instead of \"stop\""
+          + (choice.finishReason == "length" ? " (hit the 128-token limit)" : ""),
+        output: content)
+    }
+    guard let content, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw InferenceError.rejected("message content was empty")
+    }
+    guard
+      let result = try? JSONDecoder().decode(Title.self, from: Data(unfenced(content).utf8))
+    else {
+      throw reject("content was not exactly a JSON {\"title\": …} object", output: content)
+    }
     guard let title = result.title else { return nil }
     let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, trimmed.utf8.count <= 240,
-      !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
-      !trimmed.contains("/"), !trimmed.contains("\\"),
-      trimmed.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) })
-    else { throw InferenceError.invalidResponse }
+    let problem: String? =
+      if trimmed.isEmpty {
+        "title was empty"
+      } else if trimmed.utf8.count > 240 {
+        "title was longer than 240 bytes"
+      } else if trimmed.unicodeScalars.contains(where: {
+        CharacterSet.controlCharacters.contains($0)
+      }) {
+        "title contained control characters such as line breaks"
+      } else if trimmed.contains("..") || trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
+        // "IT/OT integration" is fine: NamingPolicy turns separators into hyphens.
+        "title looked like a path"
+      } else if !trimmed.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) {
+        "title contained no letters"
+      } else {
+        nil
+      }
+    if let problem { throw reject(problem, output: title) }
     return trimmed
+  }
+
+  /// Models often wrap JSON in one Markdown code block despite the prompt; accept exactly that.
+  static func unfenced(_ content: String) -> String {
+    let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.hasPrefix("```"), trimmed.hasSuffix("```"), trimmed.count >= 6,
+      let firstNewline = trimmed.firstIndex(of: "\n")
+    else { return trimmed }
+    let tag = trimmed[trimmed.index(trimmed.startIndex, offsetBy: 3)..<firstNewline]
+    guard tag.allSatisfy({ $0.isLetter }) else { return trimmed }
+    return String(trimmed[trimmed.index(after: firstNewline)...].dropLast(3))
+  }
+
+  /// One line, bounded, with control characters made visible.
+  static func excerpt(_ text: String, limit: Int = 300) -> String {
+    var escaped = ""
+    for scalar in text.unicodeScalars {
+      switch scalar {
+      case "\n": escaped += "\\n"
+      case "\r": escaped += "\\r"
+      case "\t": escaped += "\\t"
+      default:
+        escaped +=
+          CharacterSet.controlCharacters.contains(scalar)
+          ? String(format: "\\u{%04X}", scalar.value) : String(scalar)
+      }
+    }
+    let clipped = escaped.count > limit ? String(escaped.prefix(limit)) + "…" : escaped
+    return "\"" + clipped + "\""
   }
 
   static func preview(_ data: Data) throws -> Data {

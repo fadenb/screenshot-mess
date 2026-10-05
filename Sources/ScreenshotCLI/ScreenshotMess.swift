@@ -122,6 +122,12 @@ struct NamingOptions: ParsableArguments {
   @Option(help: "Maximum seconds per local inference request, including model loading.")
   var timeout: Double = 120
 
+  @Flag(
+    help:
+      "Include an excerpt of rejected model output in warnings. It may contain screenshot text."
+  )
+  var showModelOutput = false
+
   @Option(name: .long, help: "Apple OCR language; repeat for multiple languages.")
   var language: [String] = []
 
@@ -147,7 +153,8 @@ struct NamingOptions: ParsableArguments {
     } else {
       key = ProcessInfo.processInfo.environment["SCREENSHOT_MESS_OMLX_API_KEY"]
     }
-    return try OMLXEnricher(baseURL: omlxURL, model: model, apiKey: key, timeout: timeout)
+    return try OMLXEnricher(
+      baseURL: omlxURL, model: model, apiKey: key, timeout: timeout, showOutput: showModelOutput)
   }
 }
 
