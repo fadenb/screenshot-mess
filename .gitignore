@@ -1,5 +1,18 @@
 # Local implementation journal; never commit activity records.
 /IMPLEMENTATION_PROGRESS.md
+
+# AI coding assistants: local settings, sessions, caches, and history.
+.claude/
+.cursor/
+.aider*
+.continue/
+.codex/
+.opencode/
+.gemini/
+.windsurf/
+.roo/
+.cline/
+.zed/
 # Runtime original-byte archives and recovery records.
 .screenshot-mess/
 
