@@ -7,6 +7,9 @@ binary="$binary_dir/screenshot-mess"
 "$binary" ocr --help >/dev/null
 "$binary" metadata --help >/dev/null
 "$binary" metadata-check --help >/dev/null
+plan_help=$("$binary" plan --help)
+[[ "$plan_help" == *"~/Documents"* ]]
+[[ "$plan_help" == *"omlx-api-key"* ]]
 "$binary" doctor
 if "$binary" unsupported-command >/dev/null 2>&1; then
   echo "Unknown command unexpectedly succeeded" >&2
@@ -24,6 +27,12 @@ progress=$("$binary" plan "$fixture_dir" 2>&1 >/dev/null)
 [[ "$progress" == *"Scanning"* && "$progress" == *"Done: 0 proposals"* ]]
 quiet_progress=$("$binary" plan "$fixture_dir" --quiet 2>&1 >/dev/null)
 [[ -z "$quiet_progress" ]]
+ocr_only_plan=$("$binary" plan "$fixture_dir" --ocr-only --time-zone UTC)
+[[ $(/usr/bin/plutil -extract proposals json -o - - <<< "$ocr_only_plan") == '[]' ]]
+if "$binary" plan "$fixture_dir" --ocr-only --model example-model >/dev/null 2>&1; then
+  echo "--ocr-only with --model unexpectedly succeeded" >&2
+  exit 1
+fi
 if "$binary" scan "$fixture_dir" --time-zone Invalid/Zone >/dev/null 2>&1; then
   echo "Invalid time zone unexpectedly succeeded" >&2
   exit 1

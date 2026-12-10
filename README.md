@@ -6,8 +6,10 @@
 > care about.**
 
 Organize screenshots on your Mac with useful filenames and searchable text.
-Screenshot-Mess uses Apple Vision OCR and, optionally, a local vision model served
-by oMLX. All analysis runs locally; no Tesseract or cloud inference is required.
+Screenshot-Mess titles screenshots with a local vision model served by oMLX,
+using Apple Vision OCR as supporting evidence. `--ocr-only` titles from Apple
+OCR alone, without a server. All analysis runs locally; no Tesseract or cloud
+inference is required.
 
 ```text
 Screenshot 2026-10-05 at 14.30.00.png
@@ -40,10 +42,11 @@ later runs, and unsuccessful titles leave the original filename for retry.
   `xcode-select --install` if needed. The checkout must be writable for build output.
 - **OCR runtime:** Apple Vision, ImageIO, and the system SQLite library, all
   supplied by macOS. No separate OCR engine, Python environment, database server,
-  or model download is required for OCR-only naming.
-- **Optional visual titles:** a separately installed and running oMLX service on
-  the same Mac, with a vision-capable model available. See the service requirements
-  below; a text-only model is insufficient.
+  or model download is required for `--ocr-only` naming.
+- **Default visual titles:** a separately installed and running oMLX service on
+  the same Mac, with the default model available. See the service requirements
+  below; a text-only model is insufficient. Use `--ocr-only` to run without
+  oMLX.
 - **Files and storage:** locally available, readable images and permission to
   write to the target folder for renames and `.screenshot-mess` recovery records.
   Storage must support file locking, exclusive atomic renames, and full-sync
@@ -68,52 +71,56 @@ but the current CLI does **not** invoke it: search metadata uses native macOS
 extended attributes. No separate ExifTool installation is needed for the commands
 below.
 
-#### Optional oMLX service
+#### oMLX service
 
-Screenshot-Mess expects the service to be ready before using `--model`:
+Screenshot-Mess expects the service to be ready before organizing with the
+default model (`mlx-community--Qwen4-35B-A3B-oQ4e-mtp`):
 
 - The default API base URL is `http://127.0.0.1:8000/v1`. Set `--omlx-url` for a
   different local port or API base path; the CLI appends `/chat/completions`.
   Only numeric loopback HTTP addresses (`127.0.0.1` or `[::1]`) are accepted.
   `localhost`, remote hosts, and HTTPS URLs are rejected; proxies and redirects
   are disabled.
-- Supply the exact installed model ID with `--model`. The service must accept
-  non-streaming chat completions containing text and a base64 JPEG `image_url`,
-  including `chat_template_kwargs: {"enable_thinking": false}`. The model must
-  follow the prompt to return a JSON title in the completion's text content.
+- The default model ID is `mlx-community--Qwen4-35B-A3B-oQ4e-mtp`; pass `--model`
+  for a different model. The service must accept non-streaming chat completions
+  containing text and a base64 JPEG `image_url`, including
+  `chat_template_kwargs: {"enable_thinking": false}`. The model must follow the
+  prompt to return a JSON title in the completion's text content.
 - If authentication is enabled, pass a readable `--api-key-file` or set
   `SCREENSHOT_MESS_OMLX_API_KEY`. The file takes precedence; the CLI sends the key
-  as a Bearer token. Omit both for a service without authentication.
-- Provision disk space and available memory for your chosen model. This repository
-  specifies no fixed model size or RAM minimum; the model in the examples is not
-  mandatory. Model loading and generation must finish within `--timeout`
+  as a Bearer token. When neither is given, the CLI reads
+  `~/.config/opencode/omlx-api-key` if that file exists. Omit everything for a
+  service without authentication.
+- Provision disk space and available memory for the default model or your
+  `--model` choice. Model loading and generation must finish within `--timeout`
   (120 seconds by default); increase it for slower cold starts.
 
 The CLI and Nix shell do not install oMLX, download weights, start the server, or
-configure authentication. Omitting `--model` avoids the service entirely.
+configure authentication. `--ocr-only` avoids the service entirely.
 
 ### Quick start
 
-**Organize the current user's Documents folder with oMLX:** after completing the
+**Organize `~/Documents` with the default model:** after completing the
 requirements above and starting oMLX, copy and paste this from the repository
-directory. It immediately renames eligible screenshots and adds searchable metadata.
+directory. It immediately renames eligible screenshots and adds searchable
+metadata.
 
 ```sh
-nix develop -c just run "$HOME/Documents" \
-  --model unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit \
-  --api-key-file "$HOME/.config/opencode/omlx-api-key"
+nix develop -c just run
 ```
 
-`$HOME` automatically selects the current user's home directory, and capture times
-use the system time zone. Replace the model ID and key-file path if your service's
-configuration differs. Use the
-exact model ID exposed by oMLX's `/v1/models` endpoint. Screenshot-Mess does not
-install models, start oMLX, or change its configuration.
+The directory defaults to `~/Documents`; pass a path to organize another folder.
+The API key is taken from `--api-key-file`, `SCREENSHOT_MESS_OMLX_API_KEY`, or
+`~/.config/opencode/omlx-api-key` when that file exists; pass a different key-file
+path if your service's configuration differs. Capture times use the system time
+zone. Pass `--model` to choose a different model; use the exact model ID exposed
+by oMLX's `/v1/models` endpoint. Screenshot-Mess does not install models, start
+oMLX, or change its configuration.
 
 **Without a model server, use Apple OCR alone:**
 
 ```sh
-nix develop -c just run "$HOME/Documents"
+nix develop -c just run --ocr-only
 ```
 
 This also renames files immediately, using a short readable line from each
@@ -129,9 +136,7 @@ nix develop -c just run doctor
 To preview first, insert `plan` before the directory, keeping the same options:
 
 ```sh
-nix develop -c just run plan "$HOME/Documents" \
-  --model unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit \
-  --api-key-file "$HOME/.config/opencode/omlx-api-key"
+nix develop -c just run plan
 ```
 
 `plan` prints JSON and does **not** rename files, write metadata, or use the cache.
@@ -141,7 +146,7 @@ to apply a saved plan.
 ### What happens during a run
 
 1. Scan top-level PNG/JPEG files and verify their identity and contents.
-2. Load cached analysis or run Apple OCR and the optional local model.
+2. Load cached analysis or run Apple OCR and the local model; `--ocr-only` uses OCR alone.
 3. Attach searchable text while preserving existing comments.
 4. Record rename intent, then rename each image with a usable title immediately.
 5. Request Spotlight indexing and print a summary and recovery-record location.
@@ -167,12 +172,10 @@ The `metadata` command processes **all eligible images, including `_SM-renamed`
 files**, while keeping their filenames:
 
 ```sh
-nix develop -c just run metadata "$HOME/Documents" \
-  --model unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit \
-  --api-key-file "$HOME/.config/opencode/omlx-api-key"
+nix develop -c just run metadata
 ```
 
-Omit the model options to use Apple OCR alone. Images processed before caching was
+Pass `--ocr-only` to use Apple OCR alone. Images processed before caching was
 introduced need one analysis run; subsequent runs reuse the results.
 
 The title and OCR text are stored in `kMDItemFinderComment`. Existing comments
@@ -250,15 +253,19 @@ complete options.
 | `metadata-check IMAGE` | Verify current metadata in Spotlight and an actual search result |
 | `resume RUN-DIRECTORY` | Reconcile recorded operations after an interruption |
 | `undo RUN-DIRECTORY` | Restore original filenames without overwriting |
-| `doctor` | Check Apple Vision availability and list supported OCR languages |
+| `doctor` | Check Apple Vision, naming defaults, and supported OCR languages |
+
+Directory arguments default to `~/Documents`; `resume` and `undo` still require
+their run-directory path.
 
 Common organizer, preview, and metadata options:
 
 | Option | Effect |
 | --- | --- |
-| `--model ID` | Use local image + OCR inference instead of OCR-only titles |
+| `--model ID` | Override the default oMLX model (`mlx-community--Qwen4-35B-A3B-oQ4e-mtp`) |
+| `--ocr-only` | Apple OCR titles only; no oMLX server. Conflicts with `--model` |
 | `--omlx-url URL` | API base URL; default `http://127.0.0.1:8000/v1` |
-| `--api-key-file PATH` | Read authentication from a file; alternatively set `SCREENSHOT_MESS_OMLX_API_KEY` |
+| `--api-key-file PATH` | Read authentication from a file; alternatively set `SCREENSHOT_MESS_OMLX_API_KEY`, or `~/.config/opencode/omlx-api-key` is used when present |
 | `--timeout SECONDS` | Per-model-request limit; default `120`, including model loading |
 | `--language CODE` | Select OCR language; repeat for multiple languages |
 | `--time-zone ZONE` | Interpret/format capture time; default system time zone |
@@ -294,9 +301,9 @@ just check
 ```
 
 `just doctor` checks the host toolchain and ExifTool; `just run doctor` checks the
-application's Apple Vision support. No running oMLX server is needed for the test
-suite. Tests use generated images and injected model responses, never personal
-screenshots.
+application's Apple Vision support and naming defaults. No running oMLX server is
+needed for the test suite. Tests use generated images and injected model
+responses, never personal screenshots.
 
 | Command | Purpose |
 | --- | --- |
@@ -341,8 +348,9 @@ temporary directories may not reflect normal Finder behavior. Do not change
 system indexing settings to make tests pass.
 
 `nix build .#runtime-tools` currently packages ExifTool only, not the application.
-SQLite and Apple frameworks come from macOS; oMLX remains an optional external
-service. See [development details](docs/development.md) for toolchain troubleshooting
+SQLite and Apple frameworks come from macOS; oMLX remains an external service
+that this repository neither installs nor starts. See
+[development details](docs/development.md) for toolchain troubleshooting
 and test strategy, and [architecture](docs/architecture.md) for persistence and
 safety design.
 

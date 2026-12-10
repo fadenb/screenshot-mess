@@ -59,9 +59,9 @@ nix build .#runtime-tools
 ```
 
 This builds the pinned ExifTool environment only. The application runtime
-package will follow the OCR-only pipeline. It must capture its external tool
+package will follow the analysis pipeline. It must capture its external tool
 paths explicitly rather than depend on incidental Homebrew/PATH installations.
-oMLX and model weights remain an optional external service, never downloaded or
+oMLX and model weights remain an external service, never downloaded or
 started by this development shell.
 
 ## Test strategy

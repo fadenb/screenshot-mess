@@ -1,8 +1,8 @@
 # Architecture
 
-Apple OCR supplies titles without a model. Optional local inference combines OCR
-and image evidence. The default CLI immediately applies successful titles;
-`plan` retains a read-only preview path.
+The default oMLX vision model combines image evidence with OCR. `--ocr-only`
+titles from Apple OCR alone, without a server. The default CLI immediately
+applies successful titles; `plan` retains a read-only preview path.
 
 ## Targets
 
@@ -15,8 +15,9 @@ and image evidence. The default CLI immediately applies successful titles;
 
 `RecognizedText` stores the original OCR output. `Enrichment` represents optional
 generated interpretation separately. `ScreenshotEnricher` receives values and
-image bytes, not writable file handles. `OCRTitleEnricher` is the server-free default.
-Model output goes through deterministic filename validation; it never
+image bytes, not writable file handles. `OCRTitleEnricher` serves Apple OCR
+titles without a server; the default path uses `OMLXEnricher` with the
+configured model. Model output goes through deterministic filename validation; it never
 chooses paths or performs filesystem operations.
 
 `AppleOCR` uses Vision's accurate text recognition on bounded PNG/JPEG snapshots.
@@ -38,9 +39,10 @@ prints text or JSON and never modifies its input. See
 7. A packaged batch release.
 8. Folder watching with reconciliation and a later SwiftUI interface.
 
-The scanner resolves the explicitly selected directory, including symlinks such
-as Documents pointing to OneDrive, and records that resolved path in inventories
-and plans. Individual symlinked images remain excluded. It reads top-level PNG/JPEG files through no-follow file
+The scanner resolves the selected directory (defaulting to `~/Documents`),
+including symlinks such as Documents pointing to OneDrive, and records that
+resolved path in inventories and plans. Individual symlinked images remain
+excluded. It reads top-level PNG/JPEG files through no-follow file
 descriptors, bounds input size, validates ImageIO decoding, and compares file
 identity/size/change times before and after reading. Plans record hashes and
 source identities for later revalidation. A scan is not a filesystem lock.
@@ -179,7 +181,7 @@ Fault-injection tests for full disks, permissions, concurrent destinations, and
 interruption at each operation boundary are required before mutation commands
 ship. A same-disk archive is not a substitute for an independent backup.
 
-## Optional oMLX naming
+## Default oMLX naming
 
 `OMLXEnricher` implements `ScreenshotEnricher` through oMLX's local
 [`/v1/chat/completions` API](https://github.com/jundot/omlx/blob/main/omlx/api/openai_models.py).
@@ -187,7 +189,9 @@ It uses Foundation URLSession, without a new SDK or inference runtime dependency
 Only numeric loopback HTTP endpoints are accepted, with no redirects, proxies,
 cookies, or persistent client cache. Requests have a configurable resource timeout
 and responses are limited to 64 KiB. API keys are supplied explicitly from a file
-or environment variable; the client never modifies the server configuration.
+or environment variable; when the CLI has neither, it falls back to
+`~/.config/opencode/omlx-api-key` if that file exists. The client never modifies
+the server configuration.
 
 `EnrichedPlanner` revalidates scanned identity and SHA-256 using bounded no-follow
 reads. Apple OCR and the model preview use the same bytes. The oriented JPEG

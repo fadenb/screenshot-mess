@@ -18,8 +18,15 @@ struct ScreenshotMess: AsyncParsableCommand {
 }
 
 struct DirectoryOptions: ParsableArguments {
-  @Argument(help: "Directory containing PNG/JPEG screenshots (top-level files only).")
-  var directory: String
+  /// Folder targeted by directory commands when no argument is given.
+  static let defaultDirectory = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Documents", isDirectory: true).path
+
+  @Argument(
+    help:
+      "Directory containing PNG/JPEG screenshots (top-level files only). Defaults to ~/Documents."
+  )
+  var directory: String = DirectoryOptions.defaultDirectory
 
   @Option(help: "Time zone for filename timestamps. Defaults to the system time zone.")
   var timeZone: String = TimeZone.current.identifier
@@ -63,7 +70,7 @@ struct Plan: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     abstract: "Print a JSON rename plan; no files are renamed.",
     discussion:
-      "Uses Apple OCR, or local image + OCR titles with --model. No files are modified."
+      "Titles come from the default oMLX model, or from Apple OCR with --ocr-only. No files are modified."
   )
 
   @OptionGroup var options: DirectoryOptions
@@ -110,13 +117,28 @@ struct NamingOptions: ParsableArguments {
     }
   }
 
-  @Option(help: "oMLX model ID. Omit to use Apple OCR titles without a server.")
+  /// oMLX model used when --model is omitted.
+  static let defaultModel = "mlx-community--Qwen4-35B-A3B-oQ4e-mtp"
+
+  @Option(help: "oMLX model ID. Defaults to \(NamingOptions.defaultModel).")
   var model: String?
+
+  @Flag(
+    help: "Use Apple OCR titles only; no oMLX server is contacted. Conflicts with --model.")
+  var ocrOnly = false
 
   @Option(help: "Local oMLX API base URL (numeric loopback only).")
   var omlxURL = "http://127.0.0.1:8000/v1"
 
-  @Option(help: "API key file. Alternatively set SCREENSHOT_MESS_OMLX_API_KEY.")
+  /// Conventional local key file consulted when neither --api-key-file nor
+  /// SCREENSHOT_MESS_OMLX_API_KEY is provided.
+  static let defaultAPIKeyFile = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent(".config/opencode/omlx-api-key").path
+
+  @Option(
+    help:
+      "API key file. Alternatively set SCREENSHOT_MESS_OMLX_API_KEY, or use ~/.config/opencode/omlx-api-key when present."
+  )
   var apiKeyFile: String?
 
   @Option(help: "Maximum seconds per local inference request, including model loading.")
@@ -141,7 +163,12 @@ struct NamingOptions: ParsableArguments {
         throw ValidationError("Unsupported OCR language: \(value)")
       }
     }
-    guard let model else { return OCRTitleEnricher() }
+    if ocrOnly {
+      guard model == nil else {
+        throw ValidationError("--ocr-only cannot be combined with --model.")
+      }
+      return OCRTitleEnricher()
+    }
     let key: String?
     if let apiKeyFile {
       do {
@@ -151,10 +178,22 @@ struct NamingOptions: ParsableArguments {
         throw ValidationError("Cannot read the specified oMLX API key file.")
       }
     } else {
-      key = ProcessInfo.processInfo.environment["SCREENSHOT_MESS_OMLX_API_KEY"]
+      key =
+        ProcessInfo.processInfo.environment["SCREENSHOT_MESS_OMLX_API_KEY"]
+        ?? Self.defaultAPIKey()
     }
     return try OMLXEnricher(
-      baseURL: omlxURL, model: model, apiKey: key, timeout: timeout, showOutput: showModelOutput)
+      baseURL: omlxURL, model: model ?? Self.defaultModel, apiKey: key, timeout: timeout,
+      showOutput: showModelOutput)
+  }
+
+  /// The key stored at defaultAPIKeyFile, or nil when that file is missing or empty.
+  static func defaultAPIKey() -> String? {
+    guard
+      let key = try? String(contentsOfFile: defaultAPIKeyFile, encoding: .utf8)
+        .trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty
+    else { return nil }
+    return key
   }
 }
 
@@ -201,7 +240,8 @@ func writeJSON(_ value: some Encodable) throws {
 
 struct Doctor: ParsableCommand {
   static let configuration = CommandConfiguration(
-    abstract: "Check Apple Vision availability without reading or modifying screenshots.")
+    abstract:
+      "Check Apple Vision availability and local naming defaults without reading screenshots.")
 
   func run() throws {
     let languages = try VisionCapabilities.recognitionLanguages()
@@ -210,6 +250,16 @@ struct Doctor: ParsableCommand {
     }
     print("Apple Vision: available (accurate text recognition)")
     print("Languages: \(languages.joined(separator: ", "))")
-    print("Vision-model enrichment: optional via plan --model; no server required for OCR")
+    print(
+      "Vision-model enrichment: \(NamingOptions.defaultModel) via oMLX; --ocr-only for Apple OCR titles without a server"
+    )
+    print("Default directory: \(DirectoryOptions.defaultDirectory)")
+    if FileManager.default.isReadableFile(atPath: NamingOptions.defaultAPIKeyFile) {
+      print("oMLX API key: found at \(NamingOptions.defaultAPIKeyFile)")
+    } else {
+      print(
+        "oMLX API key: none found at \(NamingOptions.defaultAPIKeyFile); optional unless the server requires one"
+      )
+    }
   }
 }
